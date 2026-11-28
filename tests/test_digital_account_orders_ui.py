@@ -39,6 +39,12 @@ def test_confirm_account_fulfillment_and_customer_receipt(feedback_browser, widt
     assert page.locator("[data-issue-digital-order]").count() == 0
     assert "Заказ выполнен" in page.locator("#orderDialogContent").inner_text()
     assert page.locator(".digital-delivery").count() == 0
+    page.locator("#closeOrderDialogButton").click()
+    assert page.locator('#ordersTable [data-order-id="demo-account-order"]').count() == 0
+    completed_tab = page.locator('#orderStatusTabs [data-order-status="issued_to_student"]')
+    assert completed_tab.locator("span").inner_text() == "Выполнены"
+    completed_tab.click()
+    assert page.locator('#ordersTable [data-order-id="demo-account-order"]').is_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     context.close()
 
@@ -52,6 +58,37 @@ def test_confirm_account_fulfillment_and_customer_receipt(feedback_browser, widt
     assert "Child_2026" in page.locator("#orderDialogContent").inner_text()
     assert "Код" not in page.locator("#orderDialogContent").inner_text()
     assert page.locator("[data-issue-digital-order]").count() == 0
+    context.close()
+
+
+@pytest.mark.parametrize("role", ["partner_director", "teacher", "student"])
+def test_electronic_tab_shows_only_pending_orders(feedback_browser, role):
+    browser, base = feedback_browser
+    context = browser.new_context()
+    page = context.new_page()
+    page.route("https://st.max.ru/**", lambda route: route.abort())
+    page.goto(base + f"/miniapp?demo=1&demo_role={role}&view=orders", wait_until="networkidle")
+    page.evaluate("""() => {
+      const make = """ + ORDER + """;
+      orders = ['created', 'problem', 'issued_to_student', 'cancelled', 'returned'].map((status, i) => {
+        const order = {...make(), id: String(i + 1), backendId: status, rawStatus: status,
+          teacherVisible: true};
+        if (status === 'issued_to_student') order.items[0].fulfillmentType = 'digital_code';
+        return order;
+      });
+      renderOrders();
+    }""")
+    for filter_name, label, expected in [
+        ("electronic", "Электронные", {"created", "problem"}),
+        ("issued_to_student", "Выполнены", {"issued_to_student"}),
+        ("cancelled", "Отменены", {"cancelled", "returned"}),
+    ]:
+        tab = page.locator(f'#orderStatusTabs [data-order-status="{filter_name}"]')
+        assert tab.locator("span").inner_text() == label
+        assert tab.locator("b").inner_text() == str(len(expected))
+        tab.click()
+        cards = page.locator("#ordersTable [data-order-id]")
+        assert set(cards.evaluate_all("cards => cards.map(card => card.dataset.orderId)")) == expected
     context.close()
 
 

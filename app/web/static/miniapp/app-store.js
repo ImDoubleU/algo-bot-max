@@ -1175,7 +1175,9 @@ function fulfillmentStageForOrderFilter(filter = state.orderStatusFilter) {
 }
 
 function orderMatchesNamedFilter(order, filter) {
-  if (filter === "electronic") return orderIsDigital(order);
+  if (filter === "electronic") {
+    return orderIsDigital(order) && ["created", "problem"].includes(order.rawStatus);
+  }
   if (filter === "all") return true;
   if (filter === "action") return ["created", "problem"].includes(order.rawStatus);
   if (filter === "reserved") return !orderIsDigital(order) && ["created", "reserved"].includes(order.rawStatus);
@@ -1398,7 +1400,7 @@ function renderOrderStatusTabs() {
         ["fulfillment_route", "Распределить", fulfillmentSnapshotOrdersForStage("route").length + otherCityOrdersForStage("route").length],
         ["delivered_to_venue", "На площадке", countByStatus("delivered_to_venue")],
         ["transferred_to_teacher", "У учителя", countByStatus("transferred_to_teacher")],
-        ["issued_to_student", "Получены", countByStatus("issued_to_student")],
+        ["issued_to_student", "Выполнены", countByStatus("issued_to_student")],
         ["cancelled", "Отменены", countByStatus("cancelled")],
       ]
     : [
@@ -1408,10 +1410,7 @@ function renderOrderStatusTabs() {
         ["awaiting_delivery", "Ожидают доставки"],
         ["delivered_to_venue", "На площадке"],
         ["transferred_to_teacher", "У учителя"],
-        [
-          "issued_to_student",
-          "Получены",
-        ],
+        ["issued_to_student", "Выполнены"],
         ["cancelled", "Отменены"],
       ].map(([value, label]) => [
         value,
@@ -2099,7 +2098,7 @@ function renderOrders() {
   }
 
   const teacherGroup = (order) => ["delivered_to_venue", "transferred_to_teacher"].includes(order.rawStatus)
-    ? "К выдаче" : orderIsDigital(order) ? "Электронные" : "История";
+    ? "К выдаче" : orderMatchesNamedFilter(order, "electronic") ? "Электронные" : "История";
   const groupedTeacherView = isTeacherOrderView() && state.orderStatusFilter === "all";
   if (groupedTeacherView) {
     const priority = { "К выдаче": 0, "Электронные": 1, "История": 2 };
