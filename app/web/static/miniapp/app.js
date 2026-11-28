@@ -2992,7 +2992,12 @@ document.addEventListener("click", (event) => {
   if (role) setRole(role);
 
   const view = target.dataset.view || target.dataset.viewJump;
-  if (view) setView(view);
+  if (view) {
+    const returningToStudents = target.dataset.view === "wallet" && state.studentProfileId;
+    if (returningToStudents) state.studentProfileId = "";
+    setView(view);
+    if (returningToStudents) window.scrollTo({ top: 0, behavior: "auto" });
+  }
 
   if (target.id === "previewBroadcastButton") {
     previewBroadcastAudience();

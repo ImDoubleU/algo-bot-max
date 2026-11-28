@@ -869,6 +869,11 @@ function mobilePrimaryViews() {
   );
 }
 
+function navigationLabel(view) {
+  if (view === "wallet" && ["teacher", "admin"].includes(state.role)) return "Ученики";
+  return VIEW_META[view].label;
+}
+
 function navButtonMarkup(view, className = "") {
   const meta = VIEW_META[view];
   if (!meta) return "";
@@ -876,7 +881,7 @@ function navButtonMarkup(view, className = "") {
   return `
     <button class="nav-button ${className} ${state.view === view ? "is-active" : ""}" type="button" data-view="${view}">
       <span class="mobile-nav-icon" aria-hidden="true"><i data-lucide="${meta.icon}"></i></span>
-      <span>${meta.label}</span>
+      <span>${navigationLabel(view)}</span>
       ${view === "cart" ? `<span class="mobile-nav-count" data-cart-count ${count ? "" : "hidden"}>${count}</span>` : ""}
     </button>`;
 }
@@ -901,7 +906,7 @@ function renderMobileNavigation() {
       return `
         <button class="mobile-more-action ${state.view === view ? "is-active" : ""}" type="button" data-view="${view}">
           <span class="mobile-more-action-icon" aria-hidden="true"><i data-lucide="${meta.icon}"></i></span>
-          <span class="mobile-more-action-label">${meta.label}</span>
+          <span class="mobile-more-action-label">${navigationLabel(view)}</span>
           <i class="mobile-more-action-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
         </button>`;
     })
@@ -1090,8 +1095,8 @@ function renderStatus() {
     }[state.view] || "Ученик";
   }
   qs("#balanceValue").textContent = state.balance;
-  qsa('.nav-button[data-view="wallet"] span').forEach((walletNavLabel) => {
-    walletNavLabel.textContent = isStaff ? "История учеников" : "История AC";
+  qsa('.nav-button[data-view="wallet"] span:not([aria-hidden])').forEach((walletNavLabel) => {
+    walletNavLabel.textContent = navigationLabel("wallet");
   });
   const storeAudience = qs("#storeAudience");
   if (storeAudience) {

@@ -53,6 +53,21 @@ def test_staff_can_open_student_finances(feedback_browser, width, role, tmp_path
         page.screenshot(path=str(tmp_path / f"student-finances-{role}-{width}.png"))
         page.locator("[data-close-student-profile]").click()
         assert page.locator(".student-registry-card").first.is_visible()
+        search = page.locator("#studentRegistrySearch")
+        student_name = page.locator(".student-registry-card strong").first.inner_text()
+        search.fill(student_name)
+        page.locator(".student-registry-card").first.click()
+        assert page.locator(".student-profile-page").is_visible()
+        if width < 640:
+            page.locator("#mobileMoreButton").click()
+            students_nav = page.locator('#mobileMoreActions button[data-view="wallet"]')
+        else:
+            students_nav = page.locator('.nav-button[data-view="wallet"]:visible')
+        assert students_nav.inner_text().strip() == "Ученики"
+        students_nav.click()
+        assert page.locator(".student-profile-page").count() == 0
+        assert page.locator(".student-registry-card").first.is_visible()
+        assert search.input_value() == student_name
         assert not errors, errors
     finally:
         context.close()
