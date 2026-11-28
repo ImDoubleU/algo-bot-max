@@ -280,7 +280,7 @@ async def test_custom_group_flag_does_not_grant_access_to_foreign_imported_group
     assert denied.value.status_code == 403
 
 
-@pytest.mark.parametrize("change", ["backwards_date", "same_date", "number_gap", "empty_weekdays"])
+@pytest.mark.parametrize("change", ["backwards_date", "number_gap", "empty_weekdays"])
 def test_new_schedule_rules_reject_invalid_order_and_cadence(change):
     raw = payload().model_dump(mode="json")
     first = raw["schedule"]["rows"][0]
@@ -288,14 +288,20 @@ def test_new_schedule_rules_reject_invalid_order_and_cadence(change):
     raw["schedule"]["rows"].append(second)
     if change == "backwards_date":
         second["date"] = "2026-10-01"
-    elif change == "same_date":
-        second["date"] = first["date"]
     elif change == "number_gap":
         second["number"] = 3
     else:
         raw["schedule"]["cadence"] = {"kind": "weekdays", "weekdays": []}
     with pytest.raises(ValidationError):
         FeedbackScheduleSave.model_validate(raw)
+
+
+def test_schedule_accepts_two_lessons_on_one_day():
+    raw = payload().model_dump(mode="json")
+    first = raw["schedule"]["rows"][0]
+    raw["schedule"]["rows"].append({**first, "id": str(uuid4()), "lesson": 2, "number": 2})
+    result = FeedbackScheduleSave.model_validate(raw)
+    assert result.schedule.rows[0].date == result.schedule.rows[1].date
 
 
 @pytest.mark.asyncio

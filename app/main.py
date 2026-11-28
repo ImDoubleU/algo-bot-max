@@ -41,6 +41,16 @@ async def lifespan(_: FastAPI):
     collection_worker = (
         asyncio.create_task(collection_loop()) if settings.group_collections_enabled else None
     )
+    from app.services.teacher_delivery_notifications import (
+        teacher_delivery_notification_loop,
+        teacher_delivery_notifications_enabled,
+    )
+
+    teacher_delivery_worker = (
+        asyncio.create_task(teacher_delivery_notification_loop())
+        if teacher_delivery_notifications_enabled()
+        else None
+    )
     arcade_worker = None
     if settings.arcade_pilot_enabled:
         from app.api.routes.arcade import pilot_store
@@ -55,6 +65,10 @@ async def lifespan(_: FastAPI):
                 pending_worker.result()
         yield
     finally:
+        if teacher_delivery_worker:
+            teacher_delivery_worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await teacher_delivery_worker
         if arcade_worker:
             arcade_worker.cancel()
             with suppress(asyncio.CancelledError):

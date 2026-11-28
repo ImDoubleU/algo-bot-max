@@ -2,11 +2,13 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
@@ -330,6 +332,22 @@ class OrderStatusHistory(TimestampMixin, Base):
     comment: Mapped[str | None] = mapped_column(String(500))
 
     order = relationship("Order", back_populates="status_history")
+
+
+class TeacherDeliveryDigest(Base):
+    __tablename__ = "teacher_delivery_digests"
+    __table_args__ = (
+        Index("ix_teacher_delivery_digests_account_window", "account_id", "send_after"),
+        Index("ix_teacher_delivery_digests_pending", "processed_at", "next_attempt_at"),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("max_accounts.id", ondelete="CASCADE"))
+    order_ids: Mapped[list[str]] = mapped_column(JSON)
+    send_after: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class StockMovement(TimestampMixin, Base):

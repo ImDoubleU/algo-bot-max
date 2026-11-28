@@ -188,7 +188,6 @@ from app.services.max_notifications import (
     schedule_product_import_notification,
     schedule_staff_notification,
     schedule_staff_order_notification,
-    schedule_teacher_order_transfer_notification,
 )
 from app.services.order_sheets import order_item_mapping, upsert_order_sheet_row
 from app.services.product_import import (
@@ -235,6 +234,10 @@ from app.services.student_invitations import (
     build_teacher_student_invitation_link,
     issue_student_invitation_token,
     issue_teacher_student_invitation_token,
+)
+from app.services.teacher_delivery_notifications import (
+    queue_teacher_delivery,
+    teacher_order_recipient,
 )
 from app.services.warehouse import (
     WarehouseServiceError,
@@ -5419,6 +5422,9 @@ async def mark_miniapp_order_delivered_to_venue(
             },
         )
     )
+    teacher = await teacher_order_recipient(db, order, student)
+    if teacher is not None:
+        await queue_teacher_delivery(db, order, teacher)
     await db.commit()
     await db.refresh(order)
     status_history = await _order_status_history_for_order(
@@ -5441,6 +5447,7 @@ async def mark_miniapp_order_delivered_to_venue(
         title="Заказ доставлен на площадку",
         actor_name=account.display_name,
         extra_facts=[("Площадка", order.venue_name or "Не указана")],
+        exclude_user_id=teacher.max_user_id if teacher else None,
     )
     return MiniAppOrderActionRead(
         order=_order_to_read(order, student, status_history=status_history),
@@ -6009,6 +6016,7 @@ async def transfer_miniapp_order_to_teacher(
         order=order,
         student=student,
     )
+    teacher = await teacher_order_recipient(db, order, student)
     await schedule_staff_order_notification(
         db,
         tenant=tenant,
@@ -6018,12 +6026,7 @@ async def transfer_miniapp_order_to_teacher(
         title="Учитель получил заказ",
         actor_name=account.display_name,
         extra_facts=[("Преподаватель", order.teacher_name or "Не указан")],
-    )
-    await schedule_teacher_order_transfer_notification(
-        db,
-        tenant=tenant,
-        order=order,
-        student=student,
+        exclude_user_id=teacher.max_user_id if teacher else None,
     )
     return MiniAppOrderActionRead(
         order=_order_to_read(order, student, status_history=status_history),
