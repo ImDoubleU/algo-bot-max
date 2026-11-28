@@ -14,6 +14,7 @@ from app.models.pending_binding import PendingBinding
 from app.models.pizza import PizzaCampaign, PizzaContribution, PizzaNotice, PizzaOffer
 from app.models.store import (
     Order,
+    OrderInstruction,
     OrderItem,
     OrderStatusHistory,
     Product,
@@ -74,6 +75,7 @@ __all__ = [
     "ManualFeedbackOutput",
     "MaxAccount",
     "Order",
+    "OrderInstruction",
     "OrderItem",
     "OrderStatusHistory",
     "Partner",

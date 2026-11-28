@@ -15975,6 +15975,21 @@ svg + .icon-fallback {
   min-width: 0;
 }
 
+.digital-instruction-upload {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.digital-instruction-upload label { margin: 0; }
+.digital-instruction-upload input { box-sizing: border-box; width: 100%; min-width: 0; }
+.digital-instruction-upload small, .order-instruction-download small { color: var(--muted); }
+.order-instruction-download { max-width: 100%; gap: 10px; text-align: left; }
+.order-instruction-download span { overflow-wrap: anywhere; min-width: 0; }
+.order-instruction-download svg { flex: 0 0 20px; }
+.order-instruction-download small { white-space: nowrap; }
+
 .digital-order-issue textarea {
   box-sizing: border-box;
   width: 100%;

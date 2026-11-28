@@ -13,7 +13,7 @@ from app.bot.keyboards import (
     inline_keyboard_with_main_menu,
     miniapp_button,
 )
-from app.bot.max_client import MaxApiClient
+from app.bot.max_client import MaxApiClient, MaxApiError
 from app.core.config import get_settings, is_placeholder
 from app.models.account import MaxAccount, StaffRoleAssignment
 from app.models.enums import (
@@ -142,6 +142,7 @@ async def _deliver_order_notification(
     tenant_slug: str,
     text: str,
     button_label: str,
+    instruction_attachment: dict | None = None,
 ) -> None:
     settings = get_settings()
     client = MaxApiClient(
@@ -159,12 +160,19 @@ async def _deliver_order_notification(
         )
         rows = [[miniapp_button(button_label, miniapp_url)]] if miniapp_url else []
         attachments = inline_keyboard_with_main_menu(rows)
-        await asyncio.to_thread(
-            client.send_message,
-            text=text,
-            attachments=attachments,
-            user_id=user_id,
-        )
+        if instruction_attachment:
+            attachments.insert(0, instruction_attachment)
+        for attempt in range(5):
+            try:
+                await asyncio.to_thread(
+                    client.send_message, text=text, attachments=attachments, user_id=user_id,
+                )
+                break
+            except MaxApiError as exc:
+                if (not instruction_attachment or "attachment.not.ready" not in str(exc)
+                        or attempt == 4):
+                    raise
+                await asyncio.sleep(2 ** attempt)
 
     results = await asyncio.gather(*(send(user_id) for user_id in user_ids), return_exceptions=True)
     for user_id, result in zip(user_ids, results, strict=True):
@@ -523,6 +531,7 @@ async def schedule_order_notification(
     student: Student,
     balance_after: int | None = None,
     issued_codes: list[str] | None = None,
+    instruction_attachment: dict | None = None,
 ) -> None:
     settings = get_settings()
     if not settings.max_order_notifications_enabled or is_placeholder(settings.max_bot_token):
@@ -549,12 +558,14 @@ async def schedule_order_notification(
                 student=student,
                 balance_after=balance_after,
                 issued_codes=issued_codes,
-            ),
+            ) + ("\n\nИнструкция приложена к сообщению и доступна в карточке заказа."
+                 if instruction_attachment else ""),
             button_label=(
                 "Открыть приложение"
                 if order.status == OrderStatus.ISSUED_TO_STUDENT and issued_codes
                 else "Открыть заказ"
             ),
+            instruction_attachment=instruction_attachment,
         )
     )
     _background_tasks.add(task)

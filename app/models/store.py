@@ -8,6 +8,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -227,6 +228,28 @@ class Order(TimestampMixin, Base):
 
     items = relationship("OrderItem", back_populates="order")
     status_history = relationship("OrderStatusHistory", back_populates="order")
+    instruction = relationship(
+        "OrderInstruction", back_populates="order", uselist=False,
+        lazy="selectin", cascade="all, delete-orphan",
+    )
+
+
+class OrderInstruction(TimestampMixin, Base):
+    __tablename__ = "order_instructions"
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
+    order_id: Mapped[UUID] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), unique=True, nullable=False,
+    )
+    filename: Mapped[str] = mapped_column(String(160), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
+    max_file_token: Mapped[str | None] = mapped_column(Text, deferred=True)
+
+    order = relationship("Order", back_populates="instruction")
 
 
 class OrderItem(TimestampMixin, Base):

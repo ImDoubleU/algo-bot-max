@@ -6,6 +6,8 @@ import ssl
 from typing import Any
 from urllib import error, parse, request
 
+import httpx
+
 try:
     import truststore
     truststore.inject_into_ssl()
@@ -158,6 +160,26 @@ class MaxApiClient:
             params={"chat_id": chat_id, "user_id": user_id},
             body=body,
         )
+
+    def upload_file(self, *, filename: str, content: bytes, media_type: str) -> str:
+        upload = self._request("POST", "/uploads", params={"type": "file"})
+        url = upload.get("url") if isinstance(upload, dict) else None
+        if not isinstance(url, str):
+            raise MaxApiError("MAX не вернул ссылку для загрузки файла")
+        parsed = parse.urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise MaxApiError("MAX вернул некорректную ссылку для загрузки файла")
+        try:
+            # The upload URL is signed. Never forward the bot's Authorization header to it.
+            with httpx.Client(timeout=30, verify=ssl.create_default_context()) as client:
+                response = client.post(url, files={"data": (filename, content, media_type)})
+                response.raise_for_status()
+                token = response.json().get("token")
+        except (httpx.HTTPError, ValueError, AttributeError):
+            raise MaxApiError("Не удалось загрузить файл в MAX") from None
+        if not isinstance(token, str) or not token.strip():
+            raise MaxApiError("MAX не подтвердил загрузку файла")
+        return token
 
     def answer_callback(
         self,

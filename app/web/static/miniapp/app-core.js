@@ -2288,6 +2288,7 @@ function applySession(session) {
       groupName: sourceOrder.group_name || orderStudent?.group || "Группа не указана",
       venueName: sourceOrder.venue_name || orderStudent?.venue || "",
       teacherName: sourceOrder.teacher_name || orderStudent?.teacher || "",
+      instruction: sourceOrder.instruction || null,
     };
     if (items.length === 0) return { ...order, ...context, statusHistory };
     return {

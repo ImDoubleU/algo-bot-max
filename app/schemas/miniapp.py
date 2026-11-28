@@ -619,6 +619,12 @@ class MiniAppOrderStatusHistoryRead(BaseModel):
     created_at: datetime
 
 
+class MiniAppOrderInstructionRead(BaseModel):
+    id: UUID
+    filename: str
+    size_bytes: int
+
+
 class MiniAppOrderRead(BaseModel):
     id: UUID
     order_number: int
@@ -637,6 +643,7 @@ class MiniAppOrderRead(BaseModel):
     created_at: datetime
     items: list[MiniAppOrderItemRead] = Field(default_factory=list)
     status_history: list[MiniAppOrderStatusHistoryRead] = Field(default_factory=list)
+    instruction: MiniAppOrderInstructionRead | None = None
 
 
 class MiniAppOrderCreate(BaseModel):

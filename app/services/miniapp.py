@@ -8,8 +8,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
+from app.bot.max_client import MaxApiClient, MaxApiError
 from app.core.binding_diagnostics import binding_request_id
 from app.core.config import get_settings, is_placeholder
 from app.models.account import (
@@ -42,6 +43,7 @@ from app.models.enums import (
 )
 from app.models.store import (
     Order,
+    OrderInstruction,
     OrderItem,
     OrderStatusHistory,
     Product,
@@ -97,6 +99,7 @@ from app.schemas.miniapp import (
     MiniAppOrderCancelCreate,
     MiniAppOrderCreate,
     MiniAppOrderCreatedRead,
+    MiniAppOrderInstructionRead,
     MiniAppOrderItemPickBatchRead,
     MiniAppOrderItemPickBatchUpdate,
     MiniAppOrderItemRead,
@@ -1050,6 +1053,7 @@ def _order_to_read(
                 key=lambda item: item.created_at,
             )
         ]
+    instruction = order.__dict__.get("instruction")
     return MiniAppOrderRead(
         id=UUID(str(order.id)),
         order_number=order.order_number,
@@ -1064,6 +1068,9 @@ def _order_to_read(
         created_at=order.created_at,
         items=items,
         status_history=status_history,
+        instruction=(MiniAppOrderInstructionRead(
+            id=instruction.id, filename=instruction.filename, size_bytes=instruction.size_bytes,
+        ) if instruction else None),
     )
 
 
@@ -3561,7 +3568,12 @@ async def get_miniapp_session(
         student_ids=student_ids,
         visible_order_ids=visible_order_ids,
         unrestricted_student_ids=unrestricted_order_student_ids,
-        issued_code_student_ids=(set(linked_students_by_id) if staff_roles else None),
+        issued_code_student_ids=(
+            set(linked_students_by_id) | (
+                unrestricted_order_student_ids
+                if effective_staff_roles.intersection(STORE_ADMIN_ROLES) else set()
+            ) if staff_roles else None
+        ),
     )
     for order in orders:
         order.tenant_slug = tenant.slug
@@ -3571,11 +3583,10 @@ async def get_miniapp_session(
         managed_orders = await _managed_orders_across_tenants(
             db, account_id=account.id,
             is_superadmin=StaffRole.SUPERADMIN in effective_staff_roles,
-            issued_code_student_ids=set(linked_students_by_id),
         )
         merged_orders = {order.id: order for order in orders}
         merged_orders.update({order.id: order for order in managed_orders})
-        orders = sorted(merged_orders.values(), key=lambda order: order.created_at, reverse=True)
+        orders = sorted(merged_orders.values(), key=_order_history_sort_key, reverse=True)
     for order in orders:
         order.teacher_visible = order.id in (visible_order_ids or set())
     ledger = await _ledger_for_students(
@@ -5665,6 +5676,7 @@ async def issue_miniapp_digital_order(
     order_id: UUID,
     payload: MiniAppDigitalOrderIssue,
     default_tenant_slug: str,
+    instruction_file=None,
 ) -> MiniAppOrderActionRead:
     tenant, account, order, student, staff_role = await _load_order_action_context(
         db, order_id=order_id, payload=payload,
@@ -5674,6 +5686,15 @@ async def issue_miniapp_digital_order(
         raise MiniAppStoreError(
             "Выполнить электронный заказ может только администратор или директор", status_code=403,
         )
+    if instruction_file is not None:
+        from app.services.order_instructions import validate_instruction
+
+        try:
+            instruction_file = validate_instruction(
+                instruction_file.filename, instruction_file.content,
+            )
+        except ValueError as exc:
+            raise MiniAppStoreError(str(exc)) from exc
     if not order.items or any(
         item.product.fulfillment_type != ProductFulfillmentType.DIGITAL_MANUAL
         for item in order.items
@@ -5700,6 +5721,13 @@ async def issue_miniapp_digital_order(
            if not item.recipient_field):
         raise MiniAppStoreError("Количество кодов должно совпадать с количеством товаров")
     if order.status == OrderStatus.ISSUED_TO_STUDENT:
+        if instruction_file is not None:
+            saved = order.__dict__.get("instruction")
+            if (saved is None or saved.sha256 != instruction_file.sha256
+                    or saved.filename != instruction_file.filename):
+                raise MiniAppStoreError(
+                    "Инструкцию выданного заказа заменить нельзя", status_code=409,
+                )
         if all(set(requested[item.id]) == {code.code for code in item.digital_codes}
                for item in order.items):
             return MiniAppOrderActionRead(order=_order_to_read(order, student))
@@ -5712,6 +5740,33 @@ async def issue_miniapp_digital_order(
         raise MiniAppStoreError(
             "Один из кодов уже сохранён или выдан. Проверьте коды", status_code=409,
         )
+
+    instruction_attachment = None
+    if instruction_file is not None:
+        if not all_codes:
+            raise MiniAppStoreError("Инструкция прикрепляется при отправке кодов")
+        settings = get_settings()
+        if is_placeholder(settings.max_bot_token):
+            raise MiniAppStoreError("Отправка файла в MAX сейчас недоступна", status_code=503)
+        client = MaxApiClient(settings.max_bot_token, settings.max_api_base,
+                              timeout_seconds=settings.max_api_timeout_seconds)
+        try:
+            file_token = await asyncio.to_thread(
+                client.upload_file, filename=instruction_file.filename,
+                content=instruction_file.content, media_type=instruction_file.media_type,
+            )
+        except MaxApiError:
+            raise MiniAppStoreError(
+                "Не удалось загрузить инструкцию в MAX. Коды не выданы. Повторите отправку",
+                status_code=502,
+            ) from None
+        order.instruction = OrderInstruction(
+            tenant_id=tenant.id, filename=instruction_file.filename,
+            media_type=instruction_file.media_type, size_bytes=len(instruction_file.content),
+            sha256=instruction_file.sha256, content=instruction_file.content,
+            max_file_token=file_token,
+        )
+        instruction_attachment = {"type": "file", "payload": {"token": file_token}}
 
     issued_at = datetime.now(UTC)
     for item in order.items:
@@ -5739,7 +5794,8 @@ async def issue_miniapp_digital_order(
         action="miniapp_order.digital_issued", entity_type="order", entity_id=str(order.id),
         payload={"order_number": order.order_number, "student_id": str(student.id),
                  "code_count": len(all_codes), "actor_role": staff_role.value,
-                 "account_item_count": len(account_items)},
+                 "account_item_count": len(account_items),
+                 "instruction_filename": instruction_file.filename if instruction_file else None},
     ))
     try:
         await db.commit()
@@ -5749,6 +5805,7 @@ async def issue_miniapp_digital_order(
     history = await _order_status_history_for_order(db, tenant_id=tenant.id, order_id=order.id)
     await schedule_order_notification(
         db, tenant=tenant, order=order, student=student, issued_codes=all_codes,
+        instruction_attachment=instruction_attachment,
     )
     await schedule_staff_order_notification(
         db, tenant=tenant, order=order, student=student, event_key="orders.issued",
@@ -5758,6 +5815,26 @@ async def issue_miniapp_digital_order(
     _sync_order_to_sheets(tenant_slug=tenant.slug, order=order, student=student,
                          account=account, comment=payload.comment)
     return MiniAppOrderActionRead(order=_order_to_read(order, student, status_history=history))
+
+
+async def get_miniapp_order_instruction(
+    db: AsyncSession, *, order_id: UUID, payload: MiniAppOrderActionCreate,
+    default_tenant_slug: str,
+) -> OrderInstruction:
+    tenant, _account, order, _student, staff_role = await _load_order_action_context(
+        db, order_id=order_id, payload=payload,
+        default_tenant_slug=default_tenant_slug, require_manager=False,
+    )
+    if staff_role is not None and staff_role not in STORE_ADMIN_ROLES:
+        raise MiniAppStoreError("Нет доступа к инструкции заказа", status_code=403)
+    if order.status != OrderStatus.ISSUED_TO_STUDENT:
+        raise MiniAppStoreError("Инструкция не найдена", status_code=404)
+    instruction = await db.scalar(select(OrderInstruction).where(
+        OrderInstruction.order_id == order.id, OrderInstruction.tenant_id == tenant.id,
+    ).options(undefer(OrderInstruction.content)))
+    if instruction is None:
+        raise MiniAppStoreError("Инструкция не найдена", status_code=404)
+    return instruction
 
 
 async def issue_miniapp_order(
@@ -8251,9 +8328,21 @@ async def _staff_assignments_for_session(
     ]
 
 
+def _order_history_sort_key(order: MiniAppOrderRead) -> float:
+    recorded_at = order.created_at
+    if order.status in {
+        OrderStatus.ISSUED_TO_STUDENT, OrderStatus.TRANSFERRED_TO_TEACHER,
+        OrderStatus.CANCELLED, OrderStatus.RETURNED,
+    }:
+        event_dates = [event.created_at for event in order.status_history
+                       if event.to_status == order.status]
+        if event_dates:
+            recorded_at = max(event_dates)
+    return recorded_at.replace(tzinfo=recorded_at.tzinfo or UTC).timestamp()
+
+
 async def _managed_orders_across_tenants(
     db: AsyncSession, *, account_id: UUID, is_superadmin: bool,
-    issued_code_student_ids: set[UUID],
 ) -> list[MiniAppOrderRead]:
     """Orders only: keep the student roster, wallets and other sections tenant-scoped."""
     if is_superadmin:
@@ -8297,13 +8386,12 @@ async def _managed_orders_across_tenants(
     ).order_by(Order.created_at.desc(), Order.id))).all()
     result = []
     for order, student in rows:
-        item = _order_to_read(order, student,
-                              include_issued_codes=student.id in issued_code_student_ids)
+        item = _order_to_read(order, student)
         item.management_visible = True
         item.tenant_slug = schools_by_id[order.tenant_id].slug
         item.school_name = _tenant_to_read(schools_by_id[order.tenant_id]).city_name
         result.append(item)
-    return result
+    return sorted(result, key=_order_history_sort_key, reverse=True)
 
 
 async def _orders_for_students(
@@ -8342,19 +8430,19 @@ async def _orders_for_students(
             query.where(Order.status.in_(OPEN_ORDER_STATUSES)).order_by(Order.created_at.desc())
         )
     ).all()
+    archive_event_at = select(func.max(OrderStatusHistory.created_at)).where(
+        OrderStatusHistory.order_id == Order.id,
+        OrderStatusHistory.tenant_id == Order.tenant_id,
+        OrderStatusHistory.to_status == Order.status,
+    ).correlate(Order).scalar_subquery()
     archive_rows = (
         await db.execute(
             query.where(Order.status.not_in(OPEN_ORDER_STATUSES))
-            .order_by(Order.created_at.desc())
+            .order_by(func.coalesce(archive_event_at, Order.created_at).desc(), Order.id)
             .limit(100)
         )
     ).all()
-    rows = sorted(
-        [*open_rows, *archive_rows],
-        key=lambda row: row[0].created_at,
-        reverse=True,
-    )
-    return [
+    result = [
         _order_to_read(
             order,
             student,
@@ -8362,8 +8450,9 @@ async def _orders_for_students(
                 issued_code_student_ids is None or student.id in issued_code_student_ids
             ),
         )
-        for order, student in rows
+        for order, student in [*open_rows, *archive_rows]
     ]
+    return sorted(result, key=_order_history_sort_key, reverse=True)
 
 
 async def _ledger_for_students(

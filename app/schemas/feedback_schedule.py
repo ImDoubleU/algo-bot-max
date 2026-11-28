@@ -76,8 +76,8 @@ class FeedbackScheduleData(BaseModel):
         active = [row for row in self.rows if not row.skipped]
         if not active or len({row.number for row in active}) != len(active):
             raise ValueError("Проверьте номера включённых занятий")
-        if any(right.date <= left.date for left, right in zip(active, active[1:], strict=False)):
-            raise ValueError("Даты включённых занятий должны идти по порядку без повторов")
+        if any(right.date < left.date for left, right in zip(active, active[1:], strict=False)):
+            raise ValueError("Дата следующего занятия не может быть раньше предыдущего")
         if any(
             right.number != left.number + 1
             for left, right in zip(active, active[1:], strict=False)

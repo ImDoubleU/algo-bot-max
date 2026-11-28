@@ -1125,8 +1125,20 @@ function renderOrderDialog(order) {
       <h3>${hasAccountItems ? "Выполнение заказа" : "Отправка кодов ученику"}</h3>
       ${codeItems.map((item) => `<label><span>${escapeHtml(item.productName)} · кодов: ${item.quantity}</span>
         <textarea data-digital-issue-item="${escapeHtml(item.id)}" rows="3" placeholder="Каждый код с новой строки" autocomplete="off" spellcheck="false"></textarea></label>`).join("")}
+      ${codeItems.length ? `<div class="digital-instruction-upload">
+        <label for="digitalOrderInstruction"><span>Инструкция (необязательно)</span>
+          <input id="digitalOrderInstruction" type="file" accept=".pdf,.docx,.txt,.webp" />
+          <small>PDF, DOCX, TXT или WebP · до 10 МБ</small></label>
+        <button class="icon-button" type="button" data-clear-order-instruction title="Убрать файл" aria-label="Убрать файл"><i data-lucide="x"></i></button></div>` : ""}
       <button class="primary-action" type="button" data-issue-digital-order="${escapeHtml(order.backendId || order.id)}"><i data-lucide="${hasAccountItems ? "circle-check" : "send"}"></i>${hasAccountItems ? "Подтвердить выполнение" : "Отправить коды ученику"}</button>
     </section>` : ""}
+    ${order.instruction && order.rawStatus === "issued_to_student" && !isTeacherOrderView()
+      && !orderIsFromOtherTenant(order) ? `<section class="order-detail-section">
+      <h3>Инструкция</h3><button class="secondary-action order-instruction-download" type="button"
+        data-download-order-instruction="${escapeHtml(order.backendId || order.id)}">
+        <i data-lucide="file-down"></i><span>${escapeHtml(order.instruction.filename)}</span>
+        <small>${Math.max(1, Math.ceil(order.instruction.size_bytes / 1024))} КБ</small></button>
+      </section>` : ""}
     <section class="order-detail-section">
       <h3>История статусов</h3>
       <div class="order-history">${history}</div>
@@ -1623,6 +1635,12 @@ async function issueDigitalOrder(orderId) {
       .split(/\r?\n/).map((code) => code.trim()).filter(Boolean),
   }));
   const values = items.flatMap((item) => item.codes);
+  const instruction = qs("#digitalOrderInstruction")?.files?.[0];
+  if (instruction && (!/\.(pdf|docx|txt|webp)$/i.test(instruction.name)
+      || !instruction.size || instruction.size > 10 * 1024 * 1024)) {
+    showNotice("Выберите непустой файл PDF, DOCX, TXT или WebP размером до 10 МБ", "danger");
+    return;
+  }
   if (items.some((item, index) => !order.items[index].recipientField && item.codes.length !== order.items[index].quantity) ||
       values.some((code) => code.length > 500) || new Set(values).size !== values.length) {
     showNotice("Укажите по одному уникальному коду на каждый товар, не длиннее 500 символов", "danger");
@@ -1632,17 +1650,22 @@ async function issueDigitalOrder(orderId) {
     title: hasAccountItems ? `Заказ №${order.id} выполнен?` : `Отправить коды по заказу №${order.id}?`,
     message: hasAccountItems
       ? "Подтвердите, что заказ фактически выполнен по указанным данным:\n" + order.items.filter((item) => item.recipientField).map((item) => `${item.productName}: ${item.recipientValue}`).join("\n") + (values.length ? "\nКоды остальных товаров будут отправлены покупателю." : "")
-      : "Коды станут доступны ученику и родителю. После отправки заменить их нельзя.",
+      : "Коды станут доступны ученику и родителю. После отправки заменить их нельзя."
+        + (instruction ? `\nИнструкция: ${instruction.name}` : ""),
     confirmLabel: hasAccountItems ? "Подтвердить выполнение" : "Отправить коды",
     cancelLabel: "Вернуться",
   });
   if (!confirmed) return;
   state.digitalOrderSaving = true;
+  const inputs = qsa(".digital-order-issue input, .digital-order-issue textarea, .digital-order-issue button");
+  inputs.forEach((input) => { input.disabled = true; });
   const button = qs("[data-issue-digital-order]");
   if (button) button.disabled = true;
   try {
     if (apiContext.demoMode || orderId.startsWith("demo-")) {
       order.items.forEach((item, index) => { item.issuedCodes = items[index].codes; });
+      if (instruction) order.instruction = {filename: instruction.name,
+        size_bytes: instruction.size, demoUrl: URL.createObjectURL(instruction)};
       order.statusHistory = order.statusHistory || [];
       order.statusHistory.push({ fromStatus: order.rawStatus, toStatus: "issued_to_student",
         comment: hasAccountItems ? "Электронный заказ выполнен по указанным данным" : "Код отправлен ученику", createdAt: new Date().toISOString() });
@@ -1650,10 +1673,18 @@ async function issueDigitalOrder(orderId) {
       order.status = orderStatusLabel(order.rawStatus);
       order.tone = orderStatusTone(order.rawStatus);
     } else {
-      const response = await apiFetch(`/api/v1/miniapp/orders/${encodeURIComponent(orderId)}/issue-digital`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ max_user_id: Number(apiContext.maxUserId),
-          tenant_slug: apiContext.tenantSlug || undefined, items }),
+      const payload = JSON.stringify({ max_user_id: Number(apiContext.maxUserId),
+        tenant_slug: apiContext.tenantSlug || undefined, items });
+      let body = payload;
+      const headers = {};
+      if (instruction) {
+        body = new FormData();
+        body.append("payload_json", payload);
+        body.append("instruction", instruction);
+      } else headers["Content-Type"] = "application/json";
+      const endpoint = instruction ? "issue-digital-with-instruction" : "issue-digital";
+      const response = await apiFetch(`/api/v1/miniapp/orders/${encodeURIComponent(orderId)}/${endpoint}`, {
+        method: "POST", headers, body,
       });
       if (!response.ok) throw new Error(await parseApiError(response));
       await refreshOrderAndInventoryState();
@@ -1666,6 +1697,36 @@ async function issueDigitalOrder(orderId) {
     showNotice(error.message || "Не удалось выполнить электронный заказ", "danger");
   } finally {
     state.digitalOrderSaving = false;
+    inputs.forEach((input) => { if (input.isConnected) input.disabled = false; });
+    if (button?.isConnected) button.disabled = false;
+  }
+}
+
+async function downloadOrderInstruction(orderId) {
+  const order = orders.find((item) => item.backendId === orderId || item.id === orderId);
+  if (!order?.instruction) return;
+  const button = qs(`[data-download-order-instruction="${CSS.escape(orderId)}"]`);
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  let url = order.instruction.demoUrl;
+  try {
+    if (!url) {
+      const params = new URLSearchParams({max_user_id: apiContext.maxUserId,
+        tenant_slug: apiContext.tenantSlug});
+      const response = await apiFetch(`/api/v1/miniapp/orders/${encodeURIComponent(orderId)}/instruction?${params}`);
+      if (!response.ok) throw new Error(await parseApiError(response));
+      url = URL.createObjectURL(await response.blob());
+    }
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = order.instruction.filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } catch (error) {
+    showNotice(error.message || "Не удалось скачать инструкцию", "danger");
+  } finally {
+    if (url && !order.instruction.demoUrl) window.setTimeout(() => URL.revokeObjectURL(url), 60000);
     if (button?.isConnected) button.disabled = false;
   }
 }
@@ -2761,6 +2822,15 @@ document.addEventListener("click", (event) => {
   }
 
   const codeToCopy = target.dataset.copyCode;
+  if (target.hasAttribute("data-clear-order-instruction")) {
+    const input = qs("#digitalOrderInstruction");
+    if (input && !state.digitalOrderSaving) input.value = "";
+    return;
+  }
+  if (target.dataset.downloadOrderInstruction) {
+    void downloadOrderInstruction(target.dataset.downloadOrderInstruction);
+    return;
+  }
   if (target.hasAttribute("data-export-products")) {
     void exportCurrentProducts();
     return;

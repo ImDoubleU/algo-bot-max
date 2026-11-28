@@ -1219,6 +1219,16 @@ function otherCityOrdersForStage(stage) {
   });
 }
 
+function orderHistoryDate(order) {
+  if (["issued_to_student", "transferred_to_teacher", "cancelled", "returned"].includes(order.rawStatus)) {
+    const events = (order.statusHistory || []).filter((event) => event.toStatus === order.rawStatus);
+    const latest = events.reduce((value, event) =>
+      (Date.parse(event.createdAt) || 0) > (Date.parse(value) || 0) ? event.createdAt : value, "");
+    if (latest) return latest;
+  }
+  return order.createdAt;
+}
+
 function filteredOrders() {
   const query = state.orderSearch.trim().toLowerCase();
   const fulfillmentStage = fulfillmentStageForOrderFilter();
@@ -1229,7 +1239,8 @@ function filteredOrders() {
     if (fulfillmentStage) return !query || orderSearchText(order).includes(query);
     if (!orderMatchesStatusFilter(order)) return false;
     return !query || orderSearchText(order).includes(query);
-  });
+  }).sort((left, right) => (Date.parse(orderHistoryDate(right)) || 0) -
+    (Date.parse(orderHistoryDate(left)) || 0));
 }
 
 function ordersForCurrentRole() {
@@ -2101,8 +2112,9 @@ function renderOrders() {
   });
   ordersTable.innerHTML = visibleOrders
     .map((order, index) => {
-      const date = formatOrderDate(order.createdAt);
-      const age = orderAgeLabel(order.createdAt);
+      const historyDate = orderHistoryDate(order);
+      const date = formatOrderDate(historyDate);
+      const age = orderAgeLabel(historyDate);
       const total = orderTotalValue(order);
       const product = productById(order.items?.[0]?.productId || "");
       const displayStatus = orderDisplayStatus(order);
@@ -2136,7 +2148,9 @@ function renderOrders() {
                   : ""
               }
               ${total ? `<span>Сумма: ${total} AC</span>` : ""}
-              ${age ? `<span>${escapeHtml(age)}</span>` : date ? `<span>${escapeHtml(date)}</span>` : ""}
+              ${order.rawStatus === "issued_to_student" && date
+                ? `<span>Выдан: ${escapeHtml(date)}</span>`
+                : age ? `<span>${escapeHtml(age)}</span>` : date ? `<span>${escapeHtml(date)}</span>` : ""}
             </div>
           </div>
           ${orderActionButtons(order)}

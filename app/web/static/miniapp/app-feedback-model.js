@@ -254,7 +254,7 @@ function feedbackValidateSchedule(schedule, catalog) {
     if (!row.skipped) numbers.add(number);
     if (!feedbackValidDate(row.date)) throw new Error(`Проверьте дату занятия №${number}`);
     if (!row.skipped) {
-      if (lastDate && row.date <= lastDate) throw new Error("Даты включённых занятий должны идти по порядку без повторов");
+      if (lastDate && row.date < lastDate) throw new Error("Дата следующего занятия не может быть раньше предыдущего");
       if (lastNumber !== null && number !== lastNumber + 1) throw new Error("Номера включённых занятий должны идти подряд");
       lastDate = row.date; lastNumber = number;
     }

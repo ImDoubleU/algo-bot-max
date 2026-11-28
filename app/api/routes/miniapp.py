@@ -2,6 +2,7 @@ import json
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import (
@@ -156,6 +157,7 @@ from app.services.miniapp import (
     get_miniapp_accrual_report,
     get_miniapp_cart,
     get_miniapp_ops_summary,
+    get_miniapp_order_instruction,
     get_miniapp_session,
     get_miniapp_staff_notification_settings,
     get_miniapp_student_invitation,
@@ -2283,6 +2285,64 @@ async def miniapp_issue_digital_order(
         )
     except MiniAppStoreError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/orders/{order_id}/issue-digital-with-instruction",
+             response_model=MiniAppOrderActionRead)
+async def miniapp_issue_digital_order_with_instruction(
+    order_id: UUID, db: DbSession, identity: MiniAppIdentityDep,
+    payload_json: Annotated[str, Form(max_length=250000)],
+    instruction: Annotated[UploadFile, File()],
+) -> MiniAppOrderActionRead:
+    from app.services.order_instructions import MAX_INSTRUCTION_BYTES, validate_instruction
+
+    try:
+        if identity is None:
+            raise HTTPException(401, "Откройте приложение из MAX")
+        try:
+            payload = MiniAppDigitalOrderIssue.model_validate_json(payload_json)
+        except ValidationError:
+            raise HTTPException(422, "Проверьте данные заказа и коды") from None
+        _authorized_tenant_slug(identity, max_user_id=payload.max_user_id,
+                                tenant_slug=payload.tenant_slug)
+        content = await instruction.read(MAX_INSTRUCTION_BYTES + 1)
+        try:
+            file = await run_in_threadpool(validate_instruction, instruction.filename, content)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return await issue_miniapp_digital_order(
+            db, order_id=order_id, payload=payload, instruction_file=file,
+            default_tenant_slug=get_settings().default_tenant_slug,
+        )
+    except MiniAppStoreError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    finally:
+        await instruction.close()
+
+
+@router.get("/orders/{order_id}/instruction")
+async def miniapp_download_order_instruction(
+    order_id: UUID, db: DbSession, identity: MiniAppIdentityDep,
+    max_user_id: Annotated[int, Query(gt=0)], tenant_slug: str | None = None,
+) -> Response:
+    if identity is None:
+        raise HTTPException(401, "Откройте приложение из MAX")
+    _authorized_tenant_slug(identity, max_user_id=max_user_id, tenant_slug=tenant_slug)
+    try:
+        file = await get_miniapp_order_instruction(
+            db, order_id=order_id,
+            payload=MiniAppOrderActionCreate(max_user_id=max_user_id, tenant_slug=tenant_slug),
+            default_tenant_slug=get_settings().default_tenant_slug,
+        )
+    except MiniAppStoreError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return Response(file.content, media_type=file.media_type, headers={
+        "Content-Disposition": (
+            "attachment; filename=instruction" + Path(file.filename).suffix.lower()
+            + "; filename*=UTF-8''" + quote(file.filename, safe="")
+        ),
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/orders/{order_id}/issue", response_model=MiniAppOrderActionRead)
