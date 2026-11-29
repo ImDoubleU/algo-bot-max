@@ -17,7 +17,7 @@ function renderAll() {
   renderTeacherInvitations();
   renderBroadcasts();
   renderAdminPanel();
-  renderHelpFaq();
+  if (canAccessHelp()) renderHelpFaq();
   syncTeacherProfileControl();
   refreshIcons();
 }
@@ -4224,6 +4224,7 @@ async function init() {
   }
   results.push(
     ...(await Promise.all([
+      loadHelpAccess().then(() => ({ status: "fulfilled" })),
       Promise.resolve(loadCatalog()).then(
         () => ({ status: "fulfilled" }),
         (reason) => ({ status: "rejected", reason }),

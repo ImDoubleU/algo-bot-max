@@ -1,0 +1,48 @@
+/* Algo MAX workspace palette and typography from miniapp/styles.css. */
+:root {
+  --page: #f5f4f8;
+  --ink: #171326;
+  --accent: #6c36c9;
+  --line: #e3e0e8;
+  --highlight: #b7244f;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; color: var(--ink); }
+#help-guide { position: relative; overflow: hidden; background: var(--page); }
+.scene { position: absolute; inset: 0; background: var(--page); }
+.scene-content { display: flex; flex-direction: column; width: 100%; height: 100%; }
+.screen { position: relative; flex: 0 0 var(--screen-height); }
+.screen img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.target { position: absolute; border: 3px solid var(--highlight); border-radius: 8px; box-shadow: 0 0 0 2px #f5f4f8; }
+.caption { display: flex; flex: 1; align-items: center; gap: 18px; padding: 8px 20px; border-top: 1px solid var(--line); }
+.step { flex: none; color: var(--accent); font-weight: 700; font-size: 22px; font-variant-numeric: tabular-nums; }
+.caption p { margin: 0; font-size: 25px; line-height: 1.2; font-weight: 600; }
+.long-caption p { font-size: 23px; }
+
+[data-orientation="portrait"] .caption { gap: 12px; padding: 8px 16px; }
+[data-orientation="portrait"] .caption p { font-size: 18px; line-height: 1.25; }
+[data-orientation="portrait"] .step { font-size: 16px; }
+
+[data-orientation="landscape"] [data-layout="mobile"] .scene-content {
+  flex-direction: row;
+  align-items: center;
+  gap: 64px;
+  padding: 0 72px;
+}
+[data-orientation="landscape"] [data-layout="mobile"] .screen {
+  flex: none;
+  height: var(--screen-height);
+  overflow: hidden;
+  border-radius: 16px;
+  outline: 1px solid var(--line);
+}
+[data-orientation="landscape"] [data-layout="mobile"] .caption {
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 16px;
+  padding: 24px 8px 24px 0;
+  border-top: 0;
+}
+[data-orientation="landscape"] [data-layout="mobile"] .caption p { font-size: 32px; }

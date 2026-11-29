@@ -4,28 +4,32 @@ import hashlib
 import json
 from pathlib import Path
 
+from capture_hyperframes import HEIGHT, WIDTH
 from external import MOCKS, html
 from screens import AFTER, SCREENS, Screen
 
 BASE = "http://127.0.0.1:8766"
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = Path(__file__).parent / ".cache"
+MOBILE_WIDTH = 390
 
 
 class Capture:
-    def __init__(self, browser):
+    def __init__(self, browser, *, base=BASE, directory=CACHE):
         self.browser = browser
+        self.base = base
+        self.directory = directory
         self.page = None
         self.context = None
         self.current = None
         self.records = []
         self.blocked = []
-        CACHE.mkdir(exist_ok=True)
+        directory.mkdir(parents=True, exist_ok=True)
 
     def route(self, route):
         request = route.request
         # No backend endpoints, writes, remote QR services, MAX or email.
-        if request.method == "GET" and request.url.startswith(BASE + "/miniapp"):
+        if request.method == "GET" and request.url.startswith(self.base + "/miniapp"):
             route.continue_()
         elif request.url.startswith(("data:", "file:")):
             route.continue_()
@@ -42,7 +46,7 @@ class Capture:
         if name not in SCREENS and name not in MOCKS:
             raise ValueError("Unknown screen: " + name)
         self.context = self.browser.new_context(
-            viewport={"width": 390 if screen.mobile else 1060, "height": 740},
+            viewport={"width": MOBILE_WIDTH if screen.mobile else WIDTH, "height": HEIGHT},
             reduced_motion="reduce",
             locale="ru-RU",
         )
@@ -53,7 +57,7 @@ class Capture:
             self.current = name
             return
         self.page.goto(
-            f"{BASE}/miniapp?demo=1&demo_role={screen.role}&view={screen.view}&feedback_preview=1",
+            f"{self.base}/miniapp?demo=1&demo_role={screen.role}&view={screen.view}&feedback_preview=1",
             wait_until="networkidle",
         )
         self.page.wait_for_function('typeof state!=="undefined" && apiContext.demoMode===true')
@@ -106,15 +110,15 @@ class Capture:
             parent = locator.locator("xpath=..")
             if parent.bounding_box()["width"] < 700:
                 locator = parent
-        locator.evaluate(
-            'e=>e.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"})'
-        )
-        self.page.wait_for_timeout(80)
+        locator.evaluate("""e => {
+            const {top, bottom, left, right} = e.getBoundingClientRect();
+            if (top < 80 || bottom > innerHeight - 65 || left < 0 || right > innerWidth) {
+                e.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+            }
+        }""")
         rect = locator.bounding_box()
         if not rect or rect["width"] < 2 or rect["height"] < 2:
             raise ValueError(f"{self.current}: target has no usable bounds: {target}")
-        if rect["width"] > 1000 or rect["height"] > 550:
-            raise ValueError(f"{self.current}: target too broad: {target} {rect}")
         self.target_clickable = locator.evaluate("""e =>
           e.matches('button,a[href],summary,input[type="checkbox"],input[type="radio"],select')
           || (e.tagName === 'LABEL'
@@ -126,41 +130,22 @@ class Capture:
         name, target = spec.split("@", 1)
         self.load(name)
         rect = self.locate(target)
-        from screens import Screen
-
         screen = SCREENS.get(name, Screen("public", reconstructed=True))
-        width = 390 if screen.mobile else 1060
-        # Keep the relevant control and nearby context, not an unrelated full dashboard.
-        crop_w = width if screen.mobile else min(width, max(640, rect["width"] + 120))
-        crop_h = max(320 if screen.mobile else 340, min(640, rect["height"] + 80))
-        x = max(0, min(width - crop_w, rect["x"] + rect["width"] / 2 - crop_w / 2))
-        if not screen.mobile and rect["x"] < 240 and rect["width"] < 240:
-            x = 0
-        elif not screen.mobile and rect["x"] >= 240 and x < 240 <= width - crop_w:
-            x = 240
-        y = max(0, min(740 - crop_h, rect["y"] + rect["height"] / 2 - crop_h / 2))
-        if rect["x"] < x or rect["x"] + rect["width"] > x + crop_w:
-            raise ValueError(f"{name}: target clipped horizontally: {target} {rect}")
-        if rect["y"] < y or rect["y"] + rect["height"] > y + crop_h:
-            raise ValueError(f"{name}: target clipped: {target} {rect}")
+        width = self.page.viewport_size["width"]
+        left, top = max(0, rect["x"]), max(0, rect["y"])
+        right = min(width, rect["x"] + rect["width"])
+        bottom = min(HEIGHT, rect["y"] + rect["height"])
+        if right - left < 2 or bottom - top < 2:
+            raise ValueError(f"{name}: target outside the viewport: {target} {rect}")
         key = hashlib.sha1(spec.encode()).hexdigest()[:16]
-        path = CACHE / f"source-{key}.png"
-        self.page.screenshot(
-            path=str(path),
-            clip={"x": x, "y": y, "width": crop_w, "height": crop_h},
-            animations="disabled",
-        )
+        path = self.directory / f"source-{key}.png"
+        self.page.screenshot(path=str(path), animations="disabled", caret="hide")
         record = {
             "spec": spec,
             "path": str(path),
-            "rect": {
-                "x": rect["x"] - x,
-                "y": rect["y"] - y,
-                "width": rect["width"],
-                "height": rect["height"],
-            },
-            "width": crop_w,
-            "height": crop_h,
+            "rect": {"x": left, "y": top, "width": right - left, "height": bottom - top},
+            "width": width,
+            "height": HEIGHT,
             "reconstructed": screen.reconstructed,
             "mobile": screen.mobile,
             "role": screen.role,

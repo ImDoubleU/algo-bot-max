@@ -65,6 +65,7 @@ skills-lock.json
 uploads/
 media/
 storage/
+/app/web/static/miniapp/assets/help/guides/*.mp4
 
 # Personal exports and sensitive school data
 *.xlsx

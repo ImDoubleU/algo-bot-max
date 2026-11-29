@@ -769,6 +769,14 @@ select:focus-visible {
   background: transparent;
 }
 
+.help-search > input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-field:has(> .search-clear) > input::-webkit-search-cancel-button {
+  display: none;
+}
+
 .help-search .icon-button {
   width: 34px;
   height: 34px;

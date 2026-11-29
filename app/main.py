@@ -11,7 +11,7 @@ from app.api.router import api_router
 from app.bot.runtime import APP_VERSION, configure_logging
 from app.core.binding_diagnostics import BindingDiagnosticsMiddleware
 from app.core.config import get_settings, is_local_environment, is_placeholder
-from app.web.routes import STATIC_ROOT
+from app.web.routes import STATIC_ROOT, MiniappStaticFiles
 from app.web.routes import router as web_router
 
 
@@ -129,7 +129,9 @@ def create_app() -> FastAPI:
             tags=["private arcade pilot"],
         )
     app.include_router(web_router)
-    app.mount("/miniapp/static", StaticFiles(directory=STATIC_ROOT / "miniapp"), name="miniapp")
+    app.mount(
+        "/miniapp/static", MiniappStaticFiles(directory=STATIC_ROOT / "miniapp"), name="miniapp"
+    )
     product_media_root = Path(settings.product_media_root).expanduser().resolve()
     product_media_root.mkdir(parents=True, exist_ok=True)
     app.mount(

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="guide.css">
+  <script src="gsap.min.js"></script>
+</head>
+<body>
+  <main id="help-guide" data-composition-id="help-guide" data-start="0" data-duration="$duration"
+        data-width="$width" data-height="$height" data-orientation="$orientation"
+        style="width: ${width}px; height: ${height}px; --screen-height: ${screen_height}px">
+    $scenes
+  </main>
+  <script>
+    const timeline = gsap.timeline({paused: true});
+    document.querySelectorAll('.scene').forEach((scene, index) => {
+      const start = Number(scene.dataset.chapterTime);
+      if (index) timeline.from(scene, {opacity: 0, duration: .24, ease: 'power1.inOut'}, start);
+      timeline.from(scene.querySelector('.target'), {opacity: 0, duration: .23, ease: 'power2.out'}, start + .17);
+      timeline.from(scene.querySelector('.caption'), {opacity: 0, duration: .26, ease: 'sine.out'}, start + .1);
+    });
+    window.__timelines = {'help-guide': timeline};
+  </script>
+</body>
+</html>

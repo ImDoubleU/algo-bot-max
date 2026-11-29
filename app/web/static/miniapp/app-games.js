@@ -786,6 +786,7 @@
         }
         if (window.ArcadeExtras?.has(w.id)) ArcadeExtras.tutorial(w);
         if(w.frontier)ArcadeFrontiers.tutorial(w);
+        if (w.summit) ArcadeSummit.tutorial(w);
         mount(run);
         const instruction = {
             orbit: "Нажми пробел или на поле — кот прыгнет",
@@ -797,17 +798,13 @@
             "2048": "Сдвинь плитки влево",
             drop: "Урони фигурку по центру",
             memory: "Найди одинаковую пару",
-            react: "Нажми на зелёный",
-            ocean:'Забери зверя и вернись на деревянный причал',
-            slap:'Подойди к сопернику и ударь в его сторону',
-            plane:'Распредели детали и нажми «В полёт»',
-            menagerie:'Собери плоды и выбери первую способность'
+            react: "Нажми на зелёный"
         } [w.id] || run.g.tutorial;
         $('.arcade-learning-tip', run.dialog).hidden = false;
         $('.arcade-learning-tip', run.dialog).textContent = instruction;
         const frame = () => {
             if (play !== run || run.phase !== "tutorial") return;
-            if (run.tutorialActed && (["orbit", "drop", "bubbles", "hill"].includes(w.id)||w.frontier)) W.advance(w, 1);
+            if (run.tutorialActed && (["orbit", "drop", "bubbles", "hill", "summit"].includes(w.id) || w.frontier)) W.advance(w, 1);
             run.view.update(w, 1 / 60);
             if (w.id === 'hill' && !run.hillLesson && w.score >= 15) {
                 run.hillLesson = 1;
@@ -816,8 +813,7 @@
             if (w.id === 'evolve' && !w.frontier && w.merges > 0) {
                 $('.arcade-learning-tip', run.dialog).textContent = 'Выбери росток на поле, затем нажми «Спасти» на станции';
             }
-            if(w.id==='plane'&&w.frontier?.launched)$('.arcade-learning-tip',run.dialog).textContent='Вверх — поднять нос. Удерживай ускорение, чтобы лететь дальше';
-            if (w.frontier?ArcadeFrontiers.tutorialDone(w):w.id === 'evolve' ? w.merges > 0 && w.expedition.rescued > 0 : w.id === 'hill' ? run.hillLesson === 1 && w.hill.brake && Math.abs(w.hill.vx) < 2 : window.ArcadeExtras?.tutorialDone(w) ?? (w.score >= (w.id === "typing" ? 3 : 1))) {
+            if (w.summit ? w.summit.landings > 0 : w.frontier ? ArcadeFrontiers.tutorialDone(w) : w.id === 'evolve' ? w.merges > 0 && w.expedition.rescued > 0 : w.id === 'hill' ? run.hillLesson === 1 && w.hill.brake && Math.abs(w.hill.vx) < 2 : window.ArcadeExtras?.tutorialDone(w) ?? (w.score >= (w.id === "typing" ? 3 : 1))) {
                 run.phase = "intro";
                 const cover = document.createElement("div");
                 cover.className = "game-result";

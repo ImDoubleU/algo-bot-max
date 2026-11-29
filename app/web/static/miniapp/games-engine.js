@@ -101,7 +101,8 @@
     goal: 5,
     unit: "попаданий",
     hint: "Жди зелёный и нажимай. Три раунда: времени на ответ всё меньше. Пять попаданий — первая награда."
-  }, ...(window.ArcadeExtras?.games || []).map(g=>g.id==='runner'?window.ArcadeHill.game:g), ...(window.ArcadeFrontiers?.games||[])];
+  }, ...(window.ArcadeExtras?.games || []).map(g=>g.id==='runner'?window.ArcadeHill.game:g),
+    ...(window.ArcadeSummit ? [ArcadeSummit.game] : [])];
   const achievementRules = [
     ["orbit", "Космический ас", "25 прыжков за одну партию", 25, 35],
     ["evolve", "Создатель вселенных", "2048 очков за одну партию", 2048, 35],
@@ -155,6 +156,7 @@
     if (id === "drop") level += Math.floor(p / 100);
     if (id === "memory") level = 1 + [4, 10, 18, 28].filter(n => p >= n).length;
     if (id === "react") level += Math.floor(p / 5);
+    if (id === "summit") level = ArcadeSummit.level(p);
     level = Math.min(id === "debug" || id === "typing" ? 4 : id === "memory" ? 5 :
       id === "react" ? 3 : 10, level);
     const step = level - 1;

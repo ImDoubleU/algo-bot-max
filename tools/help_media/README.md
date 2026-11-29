@@ -1,28 +1,45 @@
 # Help Media Builder
 
 Build-time tooling only. The miniapp needs no Python, Playwright or ffmpeg at runtime.
-The output is ordinary H.264 MP4, 960x720 PNG and UTF-8 WebVTT.
+The output is H.264 MP4, PNG posters matching the video dimensions, and UTF-8 WebVTT.
+MP4 files are local build artifacts. Run the full build after a fresh clone to
+generate the videos before previewing or packaging the help library.
 
 ## Windows Commands
 
-Run from `D:/algo_bot_max`, with the **local demo server** already on `127.0.0.1:8766`:
+Run from the repository root. The builder starts a loopback-only demo server.
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
-.venv-support/Scripts/python.exe -m pip install -r tools/help_media/requirements.txt
-.venv-support/Scripts/python.exe tools/help_media/build.py --check
-.venv-support/Scripts/python.exe tools/help_media/build.py
-.venv-support/Scripts/python.exe tools/help_media/verify.py --decode
-.venv-support/Scripts/python.exe -m ruff check tools/help_media
+python -m pip install -r tools/help_media/requirements.txt
+npm install --prefix .cache/help-media-runtime gsap@3.14.2
+python tools/help_media/build.py --check
+python tools/help_media/build.py
+python tools/help_media/verify.py --decode
 ```
 
 The installed Edge browser is used in headless mode. Node is used only to evaluate
 FAQ declarations in a new, empty VM context. Set `HELP_MEDIA_NODE` to override the
 default Codex-provided Node executable path.
 
-An independently owned staff batch can be built with `--staff-only`. For a quick
-visual review, use `--only 'Как загрузить учеников из Excel?' --staff-only`.
-Partial builds **never** publish the catalog. `--fresh` ignores source-shot cache.
+For a quick visual review, pass `--only` with a question substring or asset ID.
+`--staff-only` renders staff guides into the same preview directory. Partial
+builds write to `tools/help_media/.cache/rendered`. Use `--fresh` to recapture
+source screens and `--gsap` to use an existing local `gsap.min.js`.
+
+## HyperFrames walkthroughs
+
+Every guide uses the same HyperFrames composition. It shows the captured viewport
+and highlights the relevant control. Short transitions lead into each chapter.
+The reading time includes an extra 1.5 seconds per chapter. Mobile-only guides
+use a portrait composition. The receipt, student card, and delivery guides capture
+the full workflow in a single demo session per guide.
+
+The generated projects in `tools/help_media/.cache/compositions` can also be
+opened with the HyperFrames CLI. The batch renderer samples the GSAP timeline
+during transitions and holds the final image for the rest of each chapter.
+It encodes those frames with FFmpeg and writes the revised chapter times to WebVTT
+and the help catalog.
 
 ## Sources and Contract
 
@@ -38,24 +55,24 @@ Partial builds **never** publish the catalog. `--fresh` ignores source-shot cach
   parent registration (overview, then a close-up of the actual invitation link).
   The personal QR, recipient name and pupil records are covered before import;
   the unredacted source is never shipped. This email is not a reconstruction.
-- `capture.py`: local-only request guard, exact visible-target checks and crops.
-- `templates/scene.html`: red rectangles/arrows, pointer motion and click marks.
-- `build.py`: chapter timing, captions, posters, MP4 encoding and catalog output.
+- `capture.py`: local-only request guard, visible-target checks and viewport captures.
+- `capture_hyperframes.py`: multi-step demo walkthroughs for the three guided flows.
+- `hyperframes.py` and `templates/hyperframes.*`: layout, transitions, posters and MP4 encoding.
+- `build.py`: chapter timing, captions and catalog output.
 - `verify.py`: current FAQ coverage, roles, captions, media structure and decoding.
 
 Generated `app-help-media-catalog.js` declares `HELP_MEDIA_CATALOG` keyed by the
 **exact current FAQ question**. Each record has `id`, `title`, `duration` in
-seconds, and `steps: [[seconds, title, text], ...]`. The matching files are
+seconds, video dimensions, an asset version, and `steps: [[seconds, title, text], ...]`. The matching files are
 `assets/help/guides/<id>.mp4`, `.png` and `.vtt`. `HELP_TOP_GUIDES` supplies native
 picker metadata and explicit audiences; every top guide includes `staff`.
 
 Coverage is driven by `item.video === true`, not by a historical FAQ count. The
-builder rejects missing reviews, missing/hidden/oversized targets and staff screens
+builder rejects missing reviews, missing or off-screen targets and staff screens
 inside a family-visible recording. Video chapters are intentionally shorter than
 FAQ answers: no automatic outcome repetition or common support tutorial is added.
 Each troubleshooting plan contains only its own checks and relevant next action.
-Click animation requires an explicitly reviewed click and an actual clickable DOM
-target. Observation frames are highlighted without a fictitious click.
+Steps marked as clicks must target a clickable control.
 
 ## Safety and Limitations
 
@@ -80,7 +97,5 @@ other clips do not repeat that entire flow. Clips are silent; captions and chapt
 the instructions. Runtime controls, role filtering and autoplay policy are owned
 by the miniapp, not this builder.
 
-Ignored `.cache/` contains disposable source shots, frame sequences, DOM inventory
+Ignored `.cache/` contains disposable source shots, frame sequences
 and request audit. No auth credentials or signed sessions are used or stored.
-`editorial-review.json` in that cache records every reviewed question, rationale,
-old/new duration, caption and target for inspection before publishing.

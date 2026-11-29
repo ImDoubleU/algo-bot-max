@@ -35,7 +35,7 @@
       sort: ['опыт', 'опыта', 'опытов'],
       words: ['слово', 'слова', 'слов']
     };
-    return m.goal + ' ' + countWord(m.goal, forms[m.game]|| (m.game==='plane'?['метр','метра','метров']:['очко','очка','очков']));
+    return m.goal + ' ' + countWord(m.goal, forms[m.game] || (m.game === 'summit' ? ['метр','метра','метров'] : ['очко','очка','очков']));
   }
 
   function starGoals(m) {

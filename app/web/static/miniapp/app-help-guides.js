@@ -1,5 +1,36 @@
 let helpGuideId = "";
+let helpAccessGranted = false;
 const HELP_GUIDE_ASSET_VERSION = "0.92.1";
+
+function canAccessHelp() {
+  return apiContext.demoMode || helpAccessGranted;
+}
+
+async function loadHelpAccess() {
+  if (canAccessHelp() || !apiContext.maxWebAppData) return;
+  try {
+    const response = await apiFetch("/miniapp/help/access", { method: "POST", cache: "no-store" });
+    if (!response.ok) return;
+    for (const scriptName of ["app-help-media-catalog.js", "app-help.js"]) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = `/miniapp/help/files/${scriptName}`;
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+      });
+    }
+    helpAccessGranted = true;
+  } catch {
+    helpAccessGranted = false;
+  }
+}
+
+function helpAssetUrl(path) {
+  return apiContext.demoMode
+    ? path
+    : path.replace("/miniapp/static/assets/help/", "/miniapp/help/files/");
+}
 
 function helpMediaRecord(question) {
   return typeof HELP_MEDIA_CATALOG === "undefined" ? null : HELP_MEDIA_CATALOG[question] || null;
@@ -14,13 +45,20 @@ function availableHelpGuides() {
   });
 }
 
+function helpMediaUrl(record, extension) {
+  const id = encodeURIComponent(record.id);
+  const version = encodeURIComponent(record.assetVersion || HELP_GUIDE_ASSET_VERSION);
+  return helpAssetUrl(`/miniapp/static/assets/help/guides/${id}.${extension}?v=${version}`);
+}
+
 function helpMediaMarkup(record, question) {
-  const base = `/miniapp/static/assets/help/guides/${encodeURIComponent(record.id)}`;
+  const videoUrl = helpMediaUrl(record, "mp4");
   return `<div class="help-guide-media"><video controls playsinline preload="none" tabindex="0"
-      poster="${base}.png?v=${HELP_GUIDE_ASSET_VERSION}" aria-label="${escapeHtml(record.title || question)}">
-      <source src="${base}.mp4?v=${HELP_GUIDE_ASSET_VERSION}" type="video/mp4" />
-      <track kind="captions" src="${base}.vtt?v=${HELP_GUIDE_ASSET_VERSION}" srclang="ru" label="Русский" />
-      <a href="${base}.mp4?v=${HELP_GUIDE_ASSET_VERSION}">Скачать видео</a></video>
+      width="${Number(record.width) || 960}" height="${Number(record.height) || 720}"
+      poster="${helpMediaUrl(record, "png")}" aria-label="${escapeHtml(record.title || question)}">
+      <source src="${videoUrl}" type="video/mp4" />
+      <track kind="captions" src="${helpMediaUrl(record, "vtt")}" srclang="ru" label="Русский" />
+      <a href="${videoUrl}">Скачать видео</a></video>
       <div class="help-guide-video-error" role="alert" hidden><p>Видео не загрузилось. Продолжите по шагам из ответа. Если проблема повторяется, сообщите в поддержку.</p>
         <button type="button" class="secondary-action" data-help-support="${escapeHtml(question)}"><i data-lucide="message-circle" aria-hidden="true"></i>Сообщить о проблеме</button></div></div>`;
 }
@@ -81,10 +119,9 @@ function selectHelpGuide(id) {
   helpGuideId = id;
   qs("#helpGuideSelect").value = id;
   const steps = record.steps || [];
-  const base = `/miniapp/static/assets/help/guides/${encodeURIComponent(record.id)}`;
   panel.innerHTML = `${helpMediaMarkup(record, guide.question)}
     <div class="help-guide-transcript"><h3>${escapeHtml(record.title || guide.label)}</h3><ol>${steps.map(([time, title, text], index) => `<li><button type="button" class="help-guide-step" data-help-video-time="${Number(time)}" title="Перейти к шагу ${index + 1} в видео"><span>${index + 1}</span><strong>${escapeHtml(title)}</strong><i data-lucide="play" aria-hidden="true"></i></button>${text ? `<p>${escapeHtml(text)}</p>` : ""}</li>`).join("")}</ol>
-      <div class="help-guide-actions"><a class="help-guide-download" href="${base}.mp4?v=${HELP_GUIDE_ASSET_VERSION}" download><i data-lucide="download" aria-hidden="true"></i>Скачать видео</a>
+      <div class="help-guide-actions"><a class="help-guide-download" href="${helpMediaUrl(record, "mp4")}" download><i data-lucide="download" aria-hidden="true"></i>Скачать видео</a>
       <button type="button" class="text-action" data-help-open-question="${escapeHtml(guide.question)}">Открыть полный ответ<i data-lucide="arrow-down" aria-hidden="true"></i></button></div></div>`;
   bindHelpVideo(panel);
   refreshIcons();

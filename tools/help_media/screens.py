@@ -136,6 +136,11 @@ SCREENS = {
     "distribute": Screen(
         "admin", "orders", "state.orderStatusFilter='fulfillment_route';renderOrders();"
     ),
+    "deliveryconfirm": Screen(
+        "admin", "orders",
+        "void requestConfirmation({title:'Подтвердить доставку',message:'Заказов: 1',confirmLabel:'Подтвердить доставку'});",
+        reconstructed=True,
+    ),
     "digitalorders": Screen(
         "admin",
         "orders",
@@ -211,7 +216,8 @@ SCREENS.update(
             "parent",
             "orders",
             DIGITAL_ORDER
-            + "orders[0].rawStatus='issued_to_student';orders[0].items[0].issuedCodes=['DEMO-NOT-A-REAL-CODE'];openOrderDetails('1357');",
+            + "orders[0].rawStatus='issued_to_student';orders[0].items[0].issuedCodes=['DEMO-NOT-A-REAL-CODE'];"
+            + "orders[0].instruction={filename:'Учебная инструкция.pdf',size_bytes:65536};openOrderDetails('1357');",
             reconstructed=True,
         ),
         "cancel": Screen(

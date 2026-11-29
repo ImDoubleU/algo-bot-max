@@ -213,6 +213,10 @@ def test_active_tools_have_finite_charges_and_do_not_create_idle_progress(game):
           if(game==='blocks')for(let i=0;i<3;i++){W.input(w,{type:'piece',i});
             if(ArcadeJourney.rotatable(w))break;}
           if(game==='hill')w.hill.fuel=50;
+          if(game==='summit'){
+            W.input(w,{type:'summit_move',direction:-1});W.advance(w,65);
+            W.input(w,{type:'summit_move',direction:0});
+          }
           const before=w.score,first=W.input(w,{type:'power'});
           if(game==='2048'){W.input(w,{type:'swap_cell',i:0});
             const k=w.board.findIndex(v=>v!==w.board[0]);W.input(w,{type:'swap_cell',i:k});}
@@ -221,7 +225,7 @@ def test_active_tools_have_finite_charges_and_do_not_create_idle_progress(game):
         result = vm.call("tool", game)
         assert result["first"] and not result["second"], game
         assert result["used"] == 1 and result["stars"] == 0, game
-        if game != "bugs":
+        if game not in ("bugs", "summit"):
             assert result["score"] == result["before"], game
 
 

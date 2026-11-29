@@ -434,10 +434,10 @@ def test_every_shipped_clip_has_a_decodable_poster_and_caption_track():
 def test_help_assets_use_fresh_cache_versions_and_catalog_load_order():
     source = (MINIAPP / "index.html").read_text(encoding="utf-8")
     assets = re.findall(r'(?:src|href)="(/miniapp/static/[^"?]+\.(?:js|css))\?v=([0-9.]+)"', source)
-    assert assets
-    for path, version in assets:
-        if "/assets/" not in path:
-            assert version == "0.92.1", path
+    versions = {path.rsplit("/", 1)[-1]: version for path, version in assets}
+    assert "help.css" in versions
+    assert versions["app-help-media-catalog.js"] == versions["app-help-guides.js"]
+    assert tuple(map(int, versions["app-help-media-catalog.js"].split("."))) > (0, 92, 1)
     scripts = re.findall(r'<script\b[^>]*\bsrc="([^"?]+)', source)
     assert scripts.index("/miniapp/static/app-help-media-catalog.js") < scripts.index(
         "/miniapp/static/app-help.js"

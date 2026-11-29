@@ -21,6 +21,7 @@ def sources() -> str:
             "games-sort-levels.js",
             "games-expedition.js",
             "games-frontiers.js",
+            "games-summit.js",
             "games-extra.js",
             "games-hill.js",
             "games-engine.js",

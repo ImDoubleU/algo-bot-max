@@ -47,7 +47,8 @@
 
     function mount(game, stage, send, options) {
         window.ArcadeWorldArt?.prepare(game);
-        if(window.ArcadeFrontiers?.has(game)||game==='evolve'&&options.expedition>=3)return ArcadeFrontierView.mount(game,stage,send,options);
+        if (game === 'summit') return ArcadeSummitView.mount(stage, send, options);
+        if (game === 'evolve' && options.expedition >= 3) return ArcadeFrontierView.mount(stage, send, options);
         if(game==='drop'&&options.dropPhysics>=6)return ArcadeDropLabView.mount(stage,send,options);
         if (game==='hill') return ArcadeHillView.mount(stage,send,options);
         if(game==='evolve'&&options.expedition)return ArcadeExpeditionView.mount(stage,send,options);

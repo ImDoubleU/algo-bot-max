@@ -260,7 +260,8 @@
         if (w.id === 'hill') ArcadeHill.create(w, setup);
         if (w.journey) ArcadeJourney.create(w, helpers());
         if(w.id==='evolve'&&setup.evolveRules===2)ArcadeExpedition.create(w);
-        if(window.ArcadeFrontiers?.has(w.id)||w.id==='evolve'&&setup.evolveRules>=3)ArcadeFrontiers.create(w,setup,helpers());
+        if (w.id === 'evolve' && setup.evolveRules >= 3) ArcadeFrontiers.create(w, helpers());
+        if (w.id === 'summit') ArcadeSummit.create(w, setup, helpers());
         return w;
     }
 
@@ -686,6 +687,7 @@
         if (w.id === 'hill') ArcadeHill.step(w, helpers());
         if(w.expedition)ArcadeExpedition.step(w,helpers());
         if(w.frontier)ArcadeFrontiers.step(w,helpers());
+        if (w.summit) ArcadeSummit.step(w, helpers());
         w.rankScore = w.id === "2048" ? w.points || 0 : w.score;
         if (w.journey) ArcadeJourney.step(w, helpers());
         if (w.roundSeconds && ArcadeClock.time(w) >= w.roundSeconds) end(w, "Время соревнования вышло");
@@ -718,6 +720,7 @@
         if (w.id === 'hill') return ArcadeHill.input(w,a);
         const c = progress(w);
         if(w.frontier)return ArcadeFrontiers.input(w,a,helpers());
+        if (w.summit) return ArcadeSummit.input(w, a);
         if(w.expedition)return ArcadeExpedition.input(w,a,helpers());
         if (window.ArcadeExtras?.has(w.id)) return ArcadeExtras.input(w, a, helpers());
         if (a.type === "undo") {

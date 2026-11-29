@@ -210,7 +210,7 @@ def assert_loaded_video(video, clip):
     sources = [url for url in urls if url and urlsplit(url).path == f"{base}.mp4"]
     assert sources
     for url in [poster, captions, *sources]:
-        assert parse_qs(urlsplit(url).query).get("v") == ["0.92.1"], url
+        assert parse_qs(urlsplit(url).query).get("v") == [clip.get("assetVersion", "0.92.1")], url
 
 
 def test_media_markup_has_versioned_paths_without_a_catalog(help_session):
@@ -498,6 +498,11 @@ def test_help_responsive_audiences_and_anchor_topics(help_session, role, width, 
     assert page.locator(".help-faq-item").count() == 0
     page.locator("[data-reset-help-search]").click()
     assert set(questions(page)) == expected
+    search = page.locator("#helpSearchInput")
+    search.fill("QR")
+    page.get_by_role("button", name="Очистить поиск", exact=True).click()
+    assert search.input_value() == ""
+    assert search.evaluate("input => document.activeElement === input")
     page.locator("[data-help-category=all]").click()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=str(tmp_path / f"help-faq-{role}-{width}.png"))

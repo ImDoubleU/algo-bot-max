@@ -1,0 +1,1284 @@
+[
+  {
+    "setup": {
+      "game": "sort",
+      "mode": "journey",
+      "seed": 17,
+      "device": "keyboard",
+      "clockRules": 2,
+      "sortRules": 4,
+      "journey": {
+        "stage": 1,
+        "charges": 3
+      }
+    },
+    "events": [
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 2,
+        "t": 60,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 0,
+        "t": 120,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 1,
+        "t": 180,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 3,
+        "t": 240,
+        "source": "keyboard"
+      }
+    ],
+    "ticks": 240,
+    "report": {
+      "score": 1,
+      "rankScore": 1,
+      "level": 1,
+      "complete": true,
+      "reason": "Задание пройдено",
+      "ticks": 240,
+      "timeMs": 4000,
+      "details": {
+        "accuracy": 100,
+        "mistakes": 0,
+        "moves": 4,
+        "result": 1,
+        "timeMs": 4000,
+        "clockRules": 2,
+        "elapsedTimeMs": 4000,
+        "bestCombo": 0
+      },
+      "badKeys": {},
+      "journey": {
+        "stage": 1,
+        "stars": 3,
+        "success": true,
+        "goal": 1,
+        "inputs": 4,
+        "used": 0,
+        "moves": 4,
+        "mistakes": 0,
+        "routeVersion": 2,
+        "silverMoves": 9,
+        "goldMoves": 6,
+        "moveLimit": 16,
+        "seconds": 900
+      }
+    }
+  },
+  {
+    "setup": {
+      "game": "sort",
+      "mode": "journey",
+      "seed": 17,
+      "device": "keyboard",
+      "clockRules": 2,
+      "sortRules": 4,
+      "journey": {
+        "stage": 9,
+        "charges": 3
+      }
+    },
+    "events": [
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 4,
+        "t": 60,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 0,
+        "t": 120,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 3,
+        "t": 180,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 1,
+        "t": 240,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 4,
+        "t": 300,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 3,
+        "t": 360,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 0,
+        "t": 420,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 1,
+        "t": 480,
+        "source": "keyboard"
+      }
+    ],
+    "ticks": 480,
+    "report": {
+      "score": 1,
+      "rankScore": 1,
+      "level": 1,
+      "complete": true,
+      "reason": "Задание пройдено",
+      "ticks": 480,
+      "timeMs": 8000,
+      "details": {
+        "accuracy": 100,
+        "mistakes": 0,
+        "moves": 8,
+        "result": 1,
+        "timeMs": 8000,
+        "clockRules": 2,
+        "elapsedTimeMs": 8000,
+        "bestCombo": 0
+      },
+      "badKeys": {},
+      "journey": {
+        "stage": 9,
+        "stars": 3,
+        "success": true,
+        "goal": 1,
+        "inputs": 8,
+        "used": 0,
+        "moves": 8,
+        "mistakes": 0,
+        "routeVersion": 2,
+        "silverMoves": 15,
+        "goldMoves": 11,
+        "moveLimit": 28,
+        "seconds": 900
+      }
+    }
+  },
+  {
+    "setup": {
+      "game": "sort",
+      "mode": "journey",
+      "seed": 17,
+      "device": "keyboard",
+      "clockRules": 2,
+      "sortRules": 4,
+      "journey": {
+        "stage": 17,
+        "charges": 3
+      }
+    },
+    "events": [
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 0,
+        "t": 60,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 1,
+        "t": 120,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 4,
+        "t": 180,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 0,
+        "t": 240,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 5,
+        "t": 300,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 4,
+        "t": 360,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 2,
+        "t": 420,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 1,
+        "t": 480,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 0,
+        "t": 540,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 1,
+        "t": 600,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 4,
+        "t": 660,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 5,
+        "t": 720,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 2,
+        "t": 780,
+        "source": "keyboard"
+      }
+    ],
+    "ticks": 780,
+    "report": {
+      "score": 1,
+      "rankScore": 1,
+      "level": 1,
+      "complete": true,
+      "reason": "Задание пройдено",
+      "ticks": 780,
+      "timeMs": 13000,
+      "details": {
+        "accuracy": 100,
+        "mistakes": 0,
+        "moves": 13,
+        "result": 1,
+        "timeMs": 13000,
+        "clockRules": 2,
+        "elapsedTimeMs": 13000,
+        "bestCombo": 0
+      },
+      "badKeys": {},
+      "journey": {
+        "stage": 17,
+        "stars": 3,
+        "success": true,
+        "goal": 1,
+        "inputs": 13,
+        "used": 0,
+        "moves": 13,
+        "mistakes": 0,
+        "routeVersion": 2,
+        "silverMoves": 23,
+        "goldMoves": 16,
+        "moveLimit": 43,
+        "seconds": 900
+      }
+    }
+  },
+  {
+    "setup": {
+      "game": "sort",
+      "mode": "journey",
+      "seed": 17,
+      "device": "keyboard",
+      "clockRules": 2,
+      "sortRules": 4,
+      "journey": {
+        "stage": 25,
+        "charges": 3
+      }
+    },
+    "events": [
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 0,
+        "t": 60,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 1,
+        "t": 120,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 4,
+        "t": 180,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 0,
+        "t": 240,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 5,
+        "t": 300,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 4,
+        "t": 360,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 2,
+        "t": 420,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 1,
+        "t": 480,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 0,
+        "t": 540,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 1,
+        "t": 600,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 4,
+        "t": 660,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 5,
+        "t": 720,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 2,
+        "t": 780,
+        "source": "keyboard"
+      }
+    ],
+    "ticks": 780,
+    "report": {
+      "score": 1,
+      "rankScore": 1,
+      "level": 1,
+      "complete": true,
+      "reason": "Задание пройдено",
+      "ticks": 780,
+      "timeMs": 13000,
+      "details": {
+        "accuracy": 100,
+        "mistakes": 0,
+        "moves": 13,
+        "result": 1,
+        "timeMs": 13000,
+        "clockRules": 2,
+        "elapsedTimeMs": 13000,
+        "bestCombo": 0
+      },
+      "badKeys": {},
+      "journey": {
+        "stage": 25,
+        "stars": 3,
+        "success": true,
+        "goal": 1,
+        "inputs": 13,
+        "used": 0,
+        "moves": 13,
+        "mistakes": 0,
+        "routeVersion": 2,
+        "silverMoves": 23,
+        "goldMoves": 16,
+        "moveLimit": 43,
+        "seconds": 900
+      }
+    }
+  },
+  {
+    "setup": {
+      "game": "sort",
+      "mode": "journey",
+      "seed": 17,
+      "device": "keyboard",
+      "clockRules": 2,
+      "sortRules": 4,
+      "journey": {
+        "stage": 33,
+        "charges": 3
+      }
+    },
+    "events": [
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 0,
+        "t": 60,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 6,
+        "to": 3,
+        "t": 120,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 6,
+        "t": 180,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 0,
+        "t": 240,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 1,
+        "t": 300,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 5,
+        "t": 360,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 0,
+        "t": 420,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 1,
+        "t": 480,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 3,
+        "t": 540,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 5,
+        "t": 600,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 6,
+        "to": 4,
+        "t": 660,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 6,
+        "t": 720,
+        "source": "keyboard"
+      }
+    ],
+    "ticks": 720,
+    "report": {
+      "score": 1,
+      "rankScore": 1,
+      "level": 1,
+      "complete": true,
+      "reason": "Задание пройдено",
+      "ticks": 720,
+      "timeMs": 12000,
+      "details": {
+        "accuracy": 100,
+        "mistakes": 0,
+        "moves": 12,
+        "result": 1,
+        "timeMs": 12000,
+        "clockRules": 2,
+        "elapsedTimeMs": 12000,
+        "bestCombo": 0
+      },
+      "badKeys": {},
+      "journey": {
+        "stage": 33,
+        "stars": 3,
+        "success": true,
+        "goal": 1,
+        "inputs": 12,
+        "used": 0,
+        "moves": 12,
+        "mistakes": 0,
+        "routeVersion": 2,
+        "silverMoves": 22,
+        "goldMoves": 15,
+        "moveLimit": 26,
+        "seconds": 900
+      }
+    }
+  },
+  {
+    "setup": {
+      "game": "sort",
+      "mode": "journey",
+      "seed": 17,
+      "device": "keyboard",
+      "clockRules": 2,
+      "sortRules": 4,
+      "journey": {
+        "stage": 41,
+        "charges": 3
+      }
+    },
+    "events": [
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 0,
+        "t": 60,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 3,
+        "t": 120,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 2,
+        "t": 180,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 1,
+        "t": 240,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 5,
+        "t": 300,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 0,
+        "t": 360,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 7,
+        "to": 4,
+        "t": 420,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 7,
+        "t": 480,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 5,
+        "t": 540,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 3,
+        "t": 600,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 1,
+        "t": 660,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 2,
+        "t": 720,
+        "source": "keyboard"
+      },
+      {
+        "type": "next",
+        "t": 780,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 0,
+        "t": 840,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 7,
+        "to": 4,
+        "t": 900,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 7,
+        "t": 960,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 0,
+        "t": 1020,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 3,
+        "t": 1080,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 5,
+        "t": 1140,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 1,
+        "t": 1200,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 2,
+        "t": 1260,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 7,
+        "to": 0,
+        "t": 1320,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 7,
+        "t": 1380,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 4,
+        "t": 1440,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 2,
+        "t": 1500,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 7,
+        "to": 0,
+        "t": 1560,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 7,
+        "t": 1620,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 3,
+        "t": 1680,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 2,
+        "t": 1740,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 5,
+        "t": 1800,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 4,
+        "t": 1860,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 1,
+        "t": 1920,
+        "source": "keyboard"
+      }
+    ],
+    "ticks": 1920,
+    "report": {
+      "score": 2,
+      "rankScore": 2,
+      "level": 2,
+      "complete": true,
+      "reason": "Задание пройдено",
+      "ticks": 1920,
+      "timeMs": 31000,
+      "details": {
+        "accuracy": 100,
+        "mistakes": 0,
+        "moves": 31,
+        "result": 2,
+        "timeMs": 31000,
+        "clockRules": 2,
+        "elapsedTimeMs": 32000,
+        "bestCombo": 0
+      },
+      "badKeys": {},
+      "journey": {
+        "stage": 41,
+        "stars": 3,
+        "success": true,
+        "goal": 2,
+        "inputs": 32,
+        "used": 0,
+        "moves": 31,
+        "mistakes": 0,
+        "routeVersion": 2,
+        "silverMoves": 52,
+        "goldMoves": 37,
+        "moveLimit": 60,
+        "seconds": 900
+      }
+    }
+  },
+  {
+    "setup": {
+      "game": "sort",
+      "mode": "journey",
+      "seed": 17,
+      "device": "keyboard",
+      "clockRules": 2,
+      "sortRules": 4,
+      "journey": {
+        "stage": 48,
+        "charges": 3
+      }
+    },
+    "events": [
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 2,
+        "t": 60,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 3,
+        "t": 120,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 4,
+        "t": 180,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 6,
+        "to": 2,
+        "t": 240,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 6,
+        "t": 300,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 5,
+        "t": 360,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 0,
+        "t": 420,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 1,
+        "t": 480,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 6,
+        "to": 2,
+        "t": 540,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 6,
+        "t": 600,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 7,
+        "to": 3,
+        "t": 660,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 7,
+        "t": 720,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 4,
+        "t": 780,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 1,
+        "t": 840,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 5,
+        "t": 900,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 0,
+        "t": 960,
+        "source": "keyboard"
+      },
+      {
+        "type": "next",
+        "t": 1020,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 4,
+        "t": 1080,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 7,
+        "to": 5,
+        "t": 1140,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 7,
+        "t": 1200,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 8,
+        "to": 4,
+        "t": 1260,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 6,
+        "to": 8,
+        "t": 1320,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 6,
+        "t": 1380,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 1,
+        "t": 1440,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 4,
+        "t": 1500,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 3,
+        "t": 1560,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 5,
+        "t": 1620,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 6,
+        "to": 0,
+        "t": 1680,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 7,
+        "to": 6,
+        "t": 1740,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 8,
+        "to": 7,
+        "t": 1800,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 1,
+        "to": 8,
+        "t": 1860,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 1,
+        "t": 1920,
+        "source": "keyboard"
+      },
+      {
+        "type": "next",
+        "t": 1980,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 5,
+        "t": 2040,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 0,
+        "t": 2100,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 3,
+        "t": 2160,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 7,
+        "to": 5,
+        "t": 2220,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 6,
+        "to": 7,
+        "t": 2280,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 6,
+        "t": 2340,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 5,
+        "t": 2400,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 4,
+        "t": 2460,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 2,
+        "t": 2520,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 6,
+        "to": 5,
+        "t": 2580,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 3,
+        "to": 6,
+        "t": 2640,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 0,
+        "to": 3,
+        "t": 2700,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 7,
+        "to": 0,
+        "t": 2760,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 2,
+        "to": 7,
+        "t": 2820,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 4,
+        "to": 2,
+        "t": 2880,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 8,
+        "to": 4,
+        "t": 2940,
+        "source": "keyboard"
+      },
+      {
+        "type": "pour",
+        "from": 5,
+        "to": 8,
+        "t": 3000,
+        "source": "keyboard"
+      }
+    ],
+    "ticks": 3000,
+    "report": {
+      "score": 3,
+      "rankScore": 3,
+      "level": 3,
+      "complete": true,
+      "reason": "Задание пройдено",
+      "ticks": 3000,
+      "timeMs": 48000,
+      "details": {
+        "accuracy": 100,
+        "mistakes": 0,
+        "moves": 48,
+        "result": 3,
+        "timeMs": 48000,
+        "clockRules": 2,
+        "elapsedTimeMs": 50000,
+        "bestCombo": 0
+      },
+      "badKeys": {},
+      "journey": {
+        "stage": 48,
+        "stars": 3,
+        "success": true,
+        "goal": 3,
+        "inputs": 50,
+        "used": 0,
+        "moves": 48,
+        "mistakes": 0,
+        "routeVersion": 2,
+        "silverMoves": 74,
+        "goldMoves": 57,
+        "moveLimit": 74,
+        "seconds": 900
+      }
+    }
+  }
+]

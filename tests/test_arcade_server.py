@@ -89,10 +89,7 @@ def test_shared_world_replays_exactly_independent_of_frame_batches(game):
         "bubbles": "send({type:'shoot',x:180,y:50})",
         "sort": "send(w.sortSolution[0])",
         "words": "send({type:'word',value:w.wordPack.answers[0]})",
-        "ocean": "send({type:'steer',x:.5,y:-1})",
-        "slap": "send({type:'ability'})",
-        "plane": "send({type:'launch'});send({type:'flight',tilt:0,boost:true})",
-        "menagerie": "send({type:'steer',x:.5,y:-1})",
+        "summit": "send({type:'summit_move',direction:1})",
     }
     result = trace(setup, "W.advance(w,10);" + actions[game] + ";W.advance(w,120)")
     assert arcade_runtime.verify(setup, result["events"], result["ticks"]) == result["report"]
@@ -523,28 +520,8 @@ def test_first_time_tutorial_requires_a_successful_action(arcade, game):
         canvas.click(position=dict(x=box["width"] * 50 / 360, y=box["height"] * 305 / 430))
         page.wait_for_timeout(200)
         canvas.click(position=dict(x=box["width"] * 50 / 360, y=box["height"] * 345 / 430))
-    elif game == "ocean":
-        page.keyboard.down("ArrowUp")
-        page.wait_for_timeout(750)
-        page.keyboard.up("ArrowUp")
-        page.keyboard.down("ArrowDown")
-        page.wait_for_timeout(1100)
-        page.keyboard.up("ArrowDown")
-    elif game == "slap":
-        page.keyboard.down("ArrowUp")
-        page.wait_for_timeout(700)
-        page.keyboard.up("ArrowUp")
-        page.keyboard.press("Space")
-    elif game == "plane":
-        page.locator("[data-launch]").click()
-        page.keyboard.down("Space")
-        page.locator("[data-learning-play]").wait_for()
-        page.keyboard.up("Space")
-    elif game == "menagerie":
-        page.keyboard.down("ArrowUp")
-        page.locator("[data-trait=speed]").wait_for()
-        page.keyboard.up("ArrowUp")
-        page.locator("[data-trait=speed]").click()
+    elif game == "summit":
+        page.keyboard.press("ArrowRight")
     elif game == "typing":
         page.locator(".typing-input").press_sequentially("кот")
     elif game == "debug":

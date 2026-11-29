@@ -6,9 +6,10 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import imageio_ffmpeg
-from build import CATALOG, HERE, NODE, OUT, audiences, compile_item, faq, required
+from build import CATALOG, HERE, NODE, OUT, audiences, captions_for, compile_item, faq, required
 from PIL import Image
 from review import apply_reviews
 from scenario_family import family_definitions
@@ -19,10 +20,13 @@ from screens import SCREENS
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--decode", action="store_true")
+    parser.add_argument("--staging", type=Path, help="Verify a staged catalog and its media")
     args = parser.parse_args()
+    catalog_path = args.staging / CATALOG.name if args.staging else CATALOG
+    assets = args.staging or OUT
     payload = json.loads(
         subprocess.check_output(
-            [NODE, str(HERE / "extract_catalog.cjs"), str(CATALOG)], encoding="utf-8"
+            [NODE, str(HERE / "extract_catalog.cjs"), str(catalog_path)], encoding="utf-8"
         )
     )
     all_items = faq()
@@ -53,7 +57,7 @@ def main():
             errors.append(q + ": catalog differs from current scenario/FAQ")
         files = {}
         for ext in (".mp4", ".png", ".vtt"):
-            path = OUT / (record["id"] + ext)
+            path = assets / (record["id"] + ext)
             if not path.is_file() or path.stat().st_size == 0:
                 errors.append(str(path) + ": missing/empty")
                 continue
@@ -61,22 +65,24 @@ def main():
                 "bytes": path.stat().st_size,
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             }
-        png = OUT / (record["id"] + ".png")
+        png = assets / (record["id"] + ".png")
+        width, height = record.get("width", 960), record.get("height", 720)
         if png.exists():
             with Image.open(png) as poster:
-                if poster.size != (960, 720):
+                if poster.size != (width, height):
                     errors.append(q + ": wrong poster dimensions")
                 red_pixels = sum(
-                    r > 180 and g < 80 and b < 100 for r, g, b in poster.convert("RGB").getdata()
+                    r > 180 and g < 80 and b < 100
+                    for r, g, b in poster.convert("RGB").get_flattened_data()
                 )
                 if red_pixels < 80:
                     errors.append(q + ": no substantial red annotation")
-        vtt = OUT / (record["id"] + ".vtt")
+        vtt = assets / (record["id"] + ".vtt")
         if vtt.exists():
             text = vtt.read_text(encoding="utf-8")
-            if not text.startswith("WEBVTT\n") or text.count(" --> ") != len(record["steps"]):
-                errors.append(q + ": invalid caption count")
-        video = OUT / (record["id"] + ".mp4")
+            if text != captions_for(compiled):
+                errors.append(q + ": caption text or timing differs from the current scenario")
+        video = assets / (record["id"] + ".mp4")
         actual_duration = None
         if video.exists():
             if video.stat().st_size >= 1000000:
@@ -96,7 +102,7 @@ def main():
                 errors.append(q + ": unreadable video metadata")
             if (
                 "Video: h264" not in probe.stderr
-                or "960x720" not in probe.stderr
+                or f"{width}x{height}" not in probe.stderr
                 or "Audio:" in probe.stderr
             ):
                 errors.append(q + ": wrong video codec, size or unexpected audio")

@@ -1,19 +1,19 @@
 """Build annotated H.264/PNG/WebVTT guides; never operates a signed session."""
 
 import argparse
-import base64
 import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
-import sys
 from html import escape
 from pathlib import Path
 
-import imageio_ffmpeg
 from capture import CACHE, ROOT, Capture, write_audit
+from capture_hyperframes import WALKTHROUGHS, demo_server
+from hyperframes import ASSET_VERSION, READING_BUFFER, render_guides
 from playwright.sync_api import sync_playwright
 from scenarios import FIXED_TARGETS, TOP, definitions
 from screens import SCREENS
@@ -21,6 +21,7 @@ from screens import SCREENS
 HERE = Path(__file__).parent
 OUT = ROOT / "app/web/static/miniapp/assets/help/guides"
 CATALOG = ROOT / "app/web/static/miniapp/app-help-media-catalog.js"
+GSAP = ROOT / ".cache/help-media-runtime/node_modules/gsap/dist/gsap.min.js"
 NODE = os.environ.get(
     "HELP_MEDIA_NODE",
     "C:/Users/dibot/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe",
@@ -85,6 +86,10 @@ def captions_for(guide):
     return "\n".join(lines)
 
 
+def chapter_duration(text):
+    return min(13, max(5, math.ceil((len(text) / 23 + 1.5) * 4) / 4))
+
+
 def source_fingerprint():
     fingerprint = hashlib.sha256()
     static = ROOT / "app/web/static/miniapp"
@@ -94,6 +99,7 @@ def source_fingerprint():
     sources += [
         static / "index.html",
         HERE / "capture.py",
+        HERE / "capture_hyperframes.py",
         HERE / "screens.py",
         HERE / "external.py",
         HERE / "assets/parent-invitation.png",
@@ -136,12 +142,12 @@ def compile_item(item, definition):
     timeline = []
     time = 0
     for index, (text, shot) in enumerate(zip(steps, shots, strict=True)):
-        duration = min(13, max(5, math.ceil((len(text) / 23 + 1.5) * 4) / 4))
+        duration = video_steps[index].get("duration", chapter_duration(text)) + READING_BUFFER
         timeline.append(
             {
                 "time": time,
                 "duration": duration,
-                "title": short_title(text),
+                "title": video_steps[index].get("title") or short_title(text),
                 "text": text,
                 "shot": shot,
                 "action": video_steps[index].get("action", "observe"),
@@ -156,295 +162,172 @@ def compile_item(item, definition):
     }
 
 
-def encode(path, frames, duration):
-    destination = path
-    path = CACHE / (path.stem + ".render.mp4")
-    manifest = CACHE / (path.stem + "-concat.txt")
-    lines = []
-    for frame, hold in frames:
-        lines.extend([f"file '{frame.as_posix()}'", f"duration {hold:.3f}"])
-    lines.append(f"file '{frames[-1][0].as_posix()}'")
-    manifest.write_text("\n".join(lines), encoding="utf-8")
-    subprocess.run(
-        [
-            imageio_ffmpeg.get_ffmpeg_exe(),
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(manifest),
-            "-vf",
-            "fps=12",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "28",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            "-an",
-            "-t",
-            str(duration),
-            str(path),
-        ],
-        check=True,
-    )
-    if path.stat().st_size >= 1000000:
-        raise ValueError(f"{path.name} exceeds 1 MB: {path.stat().st_size}")
-    path.replace(destination)
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Validate all definitions, screens and targets without encoding",
-    )
-    parser.add_argument("--only", help="Question substring or asset id for iterative builds")
-    parser.add_argument("--fresh", action="store_true", help="Ignore cached source shots")
-    parser.add_argument(
-        "--staff-only",
-        action="store_true",
-        help="Build the independently owned staff batch; final publication still requires all FAQs",
-    )
-    args = parser.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
-    CACHE.mkdir(exist_ok=True)
-    items = required(faq())
-    defs = definitions()
-    if not args.staff_only:
-        from scenario_family import family_definitions
-
-        defs.update(family_definitions(items))
+def compile_library(items=None):
     from review import apply_reviews
+    from scenario_family import family_definitions
 
-    defs = apply_reviews(items, defs)
-    for definition in defs.values():
-        definition["shots"] = [FIXED_TARGETS.get(shot, shot) for shot in definition["shots"]]
-    compiled, errors = {}, []
-    for item in items:
-        if args.staff_only and {"parent", "student"} & set(audiences(item)):
-            continue
-        q = item["question"]
-        if args.only and args.only not in q and args.only != id_for(q):
-            continue
-        try:
-            if q not in defs:
-                raise ValueError("Missing scenario: " + q)
-            compiled[q] = compile_item(item, defs[q])
-        except Exception as error:
-            errors.append(str(error))
-    (CACHE / "definition-errors.json").write_text(
-        json.dumps(errors, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    print(
-        f"Required {len(items)}, compiled {len(compiled)}, definition errors {len(errors)}",
-        flush=True,
-    )
-    for error in errors:
-        print("DEFINITION", error, flush=True)
-    selected = {
-        q: g for q, g in compiled.items() if not args.only or args.only in q or args.only == g["id"]
-    }
-    previous = {}
-    if CATALOG.exists():
-        previous = json.loads(
-            subprocess.check_output(
-                [NODE, str(HERE / "extract_catalog.cjs"), str(CATALOG)],
-                encoding="utf-8",
-            )
-        )["catalog"]
-    review_report = {
-        "required": len(items),
-        "reviewed": len(compiled),
-        "records": [
-            {
-                "question": question,
-                "review_note": defs[question]["review_note"],
-                "before_duration": previous.get(question, {}).get("duration"),
-                "duration": guide["duration"],
-                "steps": guide["timeline"],
-            }
-            for question, guide in compiled.items()
-        ],
-    }
-    (CACHE / "editorial-review.json").write_text(
-        json.dumps(review_report, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    shots = sorted(set(s["shot"] for g in selected.values() for s in g["timeline"]))
+    items = required(faq()) if items is None else items
+    plans = definitions()
+    plans.update(family_definitions(items))
+    reviewed = apply_reviews(items, plans)
+    return {item["question"]: compile_item(item, reviewed[item["question"]]) for item in items}
+
+
+def capture_library(guides, fresh):
     cache_file = CACHE / "shots.json"
-    fingerprint_file = CACHE / "source-fingerprint.txt"
-    current_fingerprint = source_fingerprint()
-    sources_changed = (
-        not fingerprint_file.exists() or fingerprint_file.read_text() != current_fingerprint
+    fingerprint = source_fingerprint()
+    cached = (
+        json.loads(cache_file.read_text(encoding="utf-8"))
+        if cache_file.exists() and not fresh
+        else {}
     )
-    captured = (
-        {}
-        if args.fresh or sources_changed or not cache_file.exists()
-        else json.loads(cache_file.read_text(encoding="utf-8"))
-    )
-    with sync_playwright() as runtime:
-        browser = runtime.chromium.launch(channel="msedge", headless=True)
-        capture = Capture(browser)
-        inventories = {}
-        for position, spec in enumerate(shots, start=1):
-            if spec in captured and Path(captured[spec]["path"]).exists() and not args.check:
-                continue
-            try:
-                record = capture.shot(spec)
-                captured[spec] = record
-                name = spec.split("@")[0]
-                if name not in inventories:
-                    inventories[name] = capture.page.locator(
-                        "button,input,select,textarea,summary,[id]"
-                    ).evaluate_all(
-                        'els=>els.filter(e=>e.getClientRects().length).map(e=>({tag:e.tagName,id:e.id,attrs:[...e.attributes].filter(a=>a.name.startsWith("data-")||["name","type","aria-label"].includes(a.name)).map(a=>[a.name,a.value]),text:(e.innerText||e.title||e.placeholder||"").slice(0,100)}))'
-                    )
-            except Exception as error:
-                message = spec + ": " + str(error).splitlines()[0]
-                errors.append(message)
-                print("TARGET", message, flush=True)
-            if position % 25 == 0 or position == len(shots):
-                print(f"Checked sources {position}/{len(shots)}", flush=True)
-        cache_file.write_text(json.dumps(captured, ensure_ascii=False, indent=2), encoding="utf-8")
-        (CACHE / "control-map.json").write_text(
-            json.dumps(inventories, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        write_audit(capture, [captured[s] for s in shots if s in captured])
-        capture.close()
-        if not errors:
-            fingerprint_file.write_text(current_fingerprint)
-        if args.check:
-            (CACHE / "errors.json").write_text(
-                json.dumps(errors, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-            print(
-                f"Validated targets {len(captured)}/{len(shots)}; errors {len(errors)}", flush=True
-            )
-            browser.close()
-            return 1 if errors else 0
-        if errors:
-            browser.close()
-            return 1
-        scene = browser.new_page(viewport={"width": 960, "height": 720}, device_scale_factor=1)
-        scene.goto((HERE / "templates/scene.html").as_uri())
-        build_records = []
-        completed_file = CACHE / "completed.json"
-        completed = (
-            json.loads(completed_file.read_text(encoding="utf-8"))
-            if completed_file.exists()
-            else {}
-        )
-        for q, guide in selected.items():
-            for step in guide["timeline"]:
-                if step["action"] == "click" and not captured[step["shot"]].get("clickable"):
-                    raise ValueError(q + ": click annotation targets a non-clickable element")
-            signature = hashlib.sha256(
-                json.dumps(guide, ensure_ascii=False, sort_keys=True).encode()
-            )
-            signature.update((HERE / "templates/scene.html").read_bytes())
-            for step in guide["timeline"]:
-                signature.update(Path(captured[step["shot"]]["path"]).read_bytes())
-            fingerprint = signature.hexdigest()
-            if completed.get(guide["id"]) == fingerprint and all(
-                (OUT / (guide["id"] + ext)).exists() for ext in (".mp4", ".png", ".vtt")
-            ):
-                (OUT / (guide["id"] + ".vtt")).write_text(captions_for(guide), encoding="utf-8")
-                print("CACHED", guide["id"], q, flush=True)
-                continue
-            frames = []
-            for index, step in enumerate(guide["timeline"]):
-                source = captured[step["shot"]]
-                data = {
-                    **source,
-                    "image": "data:image/png;base64,"
-                    + base64.b64encode(Path(source["path"]).read_bytes()).decode(),
-                    "name": q,
-                    "index": index + 1,
-                    "total": len(guide["timeline"]),
-                    "title": step["title"],
-                    "text": step["text"],
-                    "result": step.get("result", False),
-                    "action": step["action"],
-                }
-                scene.evaluate("setScene", data)
-                if not scene.evaluate("textFits()"):
-                    raise ValueError(q + ": text overflows scene")
-                phases = range(4) if step["action"] == "click" else (3,)
-                for phase in phases:
-                    scene.evaluate("setPhase", phase)
-                    frame = CACHE / f"{guide['id']}-{index}-{phase}.png"
-                    scene.screenshot(path=str(frame), animations="disabled")
-                    hold = (0.16 if phase < 3 else step["duration"] - 0.48)
-                    frames.append((frame, hold if step["action"] == "click" else step["duration"]))
-                    if index == 0 and phase == 3:
-                        scene.screenshot(path=str(OUT / (guide["id"] + ".png")))
-            encode(OUT / (guide["id"] + ".mp4"), frames, guide["duration"])
-            (OUT / (guide["id"] + ".vtt")).write_text(captions_for(guide), encoding="utf-8")
-            completed[guide["id"]] = fingerprint
-            completed_file.write_text(json.dumps(completed, indent=2), encoding="utf-8")
-            build_records.append(
-                {
-                    "id": guide["id"],
-                    "question": q,
-                    "duration": guide["duration"],
-                    "bytes": (OUT / (guide["id"] + ".mp4")).stat().st_size,
-                    "shots": [s["shot"] for s in guide["timeline"]],
-                }
-            )
-            print(f"BUILT {guide['id']} {guide['duration']}s {q}", flush=True)
-        browser.close()
-    # Never publish a partial catalog referencing missing files.
-    missing = [
-        g["id"]
-        for g in compiled.values()
-        if any(not (OUT / (g["id"] + ext)).exists() for ext in (".mp4", ".png", ".vtt"))
-    ]
-    publish = not missing and not args.only and not args.staff_only and len(compiled) == len(items)
-    if publish:
-        catalog = {
-            q: {k: v for k, v in g.items() if k != "timeline"}
-            | {"steps": [[s["time"], s["title"], s["text"]] for s in g["timeline"]]}
-            for q, g in compiled.items()
+    if cached.get("fingerprint") != fingerprint:
+        cached = {}
+    records = cached.get("records", {})
+    walkthroughs = cached.get("walkthroughs", {})
+    specs = sorted(
+        {
+            step["shot"]
+            for guide in guides.values()
+            if guide["title"] not in WALKTHROUGHS
+            for step in guide["timeline"]
         }
-        top = [
-            {"id": i, "label": label, "icon": icon, "audiences": aud, "question": q}
-            for i, label, icon, aud, q in TOP
-            if q in catalog
-        ]
-        CATALOG.write_text(
-            "// Generated by tools/help_media/build.py. Do not edit.\n"
-            "const HELP_MEDIA_CATALOG = Object.freeze("
-            + json.dumps(catalog, ensure_ascii=False, indent=2)
-            + ");\n\nconst HELP_TOP_GUIDES = Object.freeze("
-            + json.dumps(top, ensure_ascii=False, indent=2)
-            + ");\n",
-            encoding="utf-8",
-        )
-    (CACHE / "build-report.json").write_text(
+    )
+    directory = CACHE / "screens"
+    directory.mkdir(parents=True, exist_ok=True)
+    with demo_server() as base, sync_playwright() as runtime:
+        browser = runtime.chromium.launch(channel="msedge" if os.name == "nt" else None)
+        capture = Capture(browser, base=base, directory=directory)
+        for count, spec in enumerate(specs, 1):
+            if spec not in records or not Path(records[spec]["path"]).is_file():
+                records[spec] = capture.shot(spec)
+            if count % 25 == 0 or count == len(specs):
+                print(f"Checked source screens {count}/{len(specs)}", flush=True)
+        write_audit(capture, [records[spec] for spec in specs])
+        capture.close()
+        for question, walkthrough in WALKTHROUGHS.items():
+            if question not in guides:
+                continue
+            key = guides[question]["id"]
+            if key not in walkthroughs or any(
+                not Path(shot["path"]).is_file() for shot in walkthroughs[key]
+            ):
+                walkthroughs[key] = [
+                    dict(shot, path=str(directory / shot["file"]))
+                    for shot in walkthrough(browser, base, directory)
+                ]
+        browser.close()
+    cache_file.write_text(
         json.dumps(
-            {"required": len(items), "built_now": build_records, "missing_assets": missing},
+            {"fingerprint": fingerprint, "records": records, "walkthroughs": walkthroughs},
             ensure_ascii=False,
             indent=2,
         ),
         encoding="utf-8",
     )
-    print(
-        f"Built {len(build_records)}; missing assets {len(missing)}; catalog published {publish}",
-        flush=True,
+    jobs = []
+    for question, guide in guides.items():
+        timeline = guide["timeline"]
+        if question in WALKTHROUGHS:
+            shots = walkthroughs[guide["id"]]
+            if [shot["text"] for shot in shots] != [step["text"] for step in timeline]:
+                raise ValueError(f"Walkthrough script out of sync: {question}")
+        else:
+            shots = [records[step["shot"]] for step in timeline]
+            for shot, step in zip(shots, timeline, strict=True):
+                if step["action"] == "click" and not shot["clickable"]:
+                    raise ValueError(f"Click target is not a control: {step['shot']}")
+        jobs.append((guide, shots))
+    return jobs
+
+
+def write_catalog(guides, dimensions, path):
+    catalog = {
+        question: {
+            "id": guide["id"],
+            "title": guide["title"],
+            "duration": guide["duration"],
+            "assetVersion": ASSET_VERSION,
+            "width": dimensions[guide["id"]][0],
+            "height": dimensions[guide["id"]][1],
+            "steps": [[step["time"], step["title"], step["text"]] for step in guide["timeline"]],
+        }
+        for question, guide in guides.items()
+    }
+    top = [
+        {"id": key, "label": label, "icon": icon, "audiences": roles, "question": question}
+        for key, label, icon, roles, question in TOP
+        if question in catalog
+    ]
+    catalog_json = json.dumps(catalog, ensure_ascii=False, indent=2)
+    top_json = json.dumps(top, ensure_ascii=False, indent=2)
+    path.write_text(
+        "// Generated by tools/help_media/build.py. Do not edit.\n"
+        f"const HELP_MEDIA_CATALOG = Object.freeze({catalog_json});\n\n"
+        f"const HELP_TOP_GUIDES = Object.freeze({top_json});\n",
+        encoding="utf-8",
     )
-    return 0 if not missing else 1
+
+
+def publish(guides, dimensions, output):
+    catalog_file = output / CATALOG.name
+    write_catalog(guides, dimensions, catalog_file)
+    assets = [
+        output / f"{guide['id']}.{suffix}"
+        for guide in guides.values()
+        for suffix in ("mp4", "png", "vtt")
+    ]
+    if any(not path.is_file() or not path.stat().st_size for path in assets):
+        raise ValueError("The rendered help library is incomplete")
+    OUT.mkdir(parents=True, exist_ok=True)
+    for path in assets:
+        shutil.copyfile(path, OUT / path.name)
+    shutil.copyfile(catalog_file, CATALOG)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Validate source screens")
+    parser.add_argument("--only", help="Question substring or asset ID")
+    parser.add_argument("--fresh", action="store_true", help="Ignore cached source screenshots")
+    parser.add_argument("--staff-only", action="store_true", help="Render only staff guides")
+    parser.add_argument("--gsap", type=Path, default=GSAP, help="Path to gsap.min.js")
+    parser.add_argument("--workers", type=int, default=4, help="Parallel rendering workers")
+    args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be positive")
+    if not args.check and not args.gsap.is_file():
+        parser.error("GSAP is missing. Install it as described in tools/help_media/README.md")
+    items = required(faq())
+    library = compile_library(items)
+    staff = (
+        {item["question"] for item in items if not {"parent", "student"} & set(audiences(item))}
+        if args.staff_only
+        else None
+    )
+    guides = {
+        question: guide
+        for question, guide in library.items()
+        if (staff is None or question in staff)
+        and (not args.only or args.only in question or args.only == guide["id"])
+    }
+    if not guides:
+        parser.error("No walkthrough matched the selection")
+    jobs = capture_library(guides, args.fresh)
+    if args.check:
+        print(f"Validated source screens for {len(jobs)} guides", flush=True)
+        return
+    output = CACHE / "rendered"
+    output.mkdir(parents=True, exist_ok=True)
+    dimensions = render_guides(jobs, CACHE / "compositions", output, args.gsap, args.workers)
+    for guide in guides.values():
+        (output / f"{guide['id']}.vtt").write_text(captions_for(guide), encoding="utf-8")
+    if not args.only and not args.staff_only:
+        publish(guides, dimensions, output)
+        print(f"Updated {len(guides)} guides in the local miniapp", flush=True)
+    else:
+        print(f"Rendered {len(guides)} guides in {output}", flush=True)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

@@ -18,7 +18,7 @@
         hill: 'Дистанция, м',
         bubbles: 'Очки',
         sort: 'Решено',
-        words: 'Слова', ocean:'Спасено',slap:'Очки',plane:'Дистанция, м',menagerie:'Очки'
+        words: 'Слова', summit: 'Высота, м'
     };
     const stamps = {
         orbit: '<circle cx="120" cy="110" r="94" fill="var(--play-wash)"/><circle cx="120" cy="110" r="83" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 5"/><ellipse cx="120" cy="110" rx="111" ry="27" fill="none" stroke="currentColor" opacity=".25" transform="rotate(-20 120 110)"/>',

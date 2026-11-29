@@ -805,7 +805,7 @@ function canAccessFeedback() {
 
 function roleViews(role) {
   const views = (ROLE_VIEWS[role] || ROLE_VIEWS.student).filter(
-    (view) => view !== "feedback" || canAccessFeedback(),
+    (view) => (view !== "feedback" || canAccessFeedback()) && (view !== "help" || canAccessHelp()),
   );
   if ((localDemoHost && apiContext.demoMode && window.ALGO_GAMES_PROTOTYPE) ||
       window.AlgoArcadePilot?.canOpen()) views.push("games");

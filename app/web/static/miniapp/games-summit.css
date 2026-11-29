@@ -1,0 +1,47 @@
+.game-dialog.has-interior[data-game=summit]:not(.is-browsing) {
+  width:min(590px,calc(100vw - 24px));
+}
+.game-dialog.has-interior[data-game=summit]:not(.is-browsing):not(.is-finished) .game-hud {display:none}
+.game-dialog[data-game=summit] .game-stage:has(.summit-field) {
+  display:grid;
+  place-items:center;
+  padding:0;
+  overflow:hidden;
+  background:#0e1a32;
+}
+.summit-field {position:relative; width:100%; aspect-ratio:360/492; overflow:hidden; touch-action:none}
+.summit-field>canvas {display:block; width:100%; height:100%; max-width:none; max-height:none; border:0; border-radius:0}
+.summit-field, .summit-steering button {user-select:none; -webkit-user-select:none; -webkit-touch-callout:none}
+.summit-instruments {
+  position:absolute; top:12px; left:12px; display:grid; justify-items:start;
+  align-content:start; gap:2px; padding:7px 11px;
+  background:#102b46ec; color:#fff8de; border-radius:9px; pointer-events:none;
+  font:700 17px/1.1 "Segoe UI",system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+.summit-instruments output {font-size:27px; font-weight:850}
+.summit-start {
+  position:absolute; left:50%; bottom:20%; transform:translateX(-50%); margin:0;
+  padding:10px 12px; border-radius:9px; text-align:center; color:#fff8de;
+  background:#102b46ec; font-size:18px; font-weight:750; pointer-events:none;
+  width:max-content; max-width:calc(100% - 44px);
+}
+.summit-steering {position:absolute; inset:68px 0 0; display:grid; grid-template-columns:1fr 1fr}
+.summit-steering button {
+  display:flex; align-items:flex-end; padding:0 12px 12px; border:0;
+  background:transparent; color:#fff9e3; cursor:pointer; touch-action:none;
+}
+.summit-steering button:last-child {justify-content:flex-end}
+.summit-steering button span {
+  width:45px; height:45px; display:grid; place-items:center;
+  border:1px solid #f8fbffb0; border-radius:50%; background:#143455d9;
+  font:750 36px/.8 "Segoe UI",sans-serif; pointer-events:none;
+}
+.summit-steering button.is-held span {background:#f9cf83; border-color:#fde5af; color:#153054}
+.summit-steering button:focus-visible {outline:2px solid #fff4c4; outline-offset:-3px}
+.game-dialog.has-interior[data-game=summit] .journey-tools:not([hidden]) {right:15px; top:74px; bottom:auto}
+.game-dialog[data-game=summit].is-learning .summit-steering button span {transform:translateY(-60px)}
+@media(max-width:700px) {
+  .game-dialog.has-interior[data-game=summit]:not(.is-browsing) {width:calc(100vw - 8px)}
+  .summit-instruments {top:9px; left:9px}
+}

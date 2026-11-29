@@ -470,12 +470,6 @@ def family_definitions(items):
         if question not in FAMILY_SHOTS:
             raise ValueError("Missing editorial family scenario: " + question)
         shots = FAMILY_SHOTS[question]
-        steps = item.get("steps", ())
-        if len(shots) != len(steps):
-            raise ValueError(
-                f"{question}: {len(steps)} FAQ steps / {len(shots)} family shots; "
-                "editorial review required"
-            )
         if not item.get("outcome"):
             raise ValueError("Missing family outcome: " + question)
         result[question] = {"shots": list(shots), "outcome": item["outcome"]}

@@ -2,6 +2,15 @@
 (() => {
   'use strict';
   const specs = {
+    summit: {
+      name: 'Высотный маршрут',
+      chapters: ['Стартовая вышка', 'Облачные сады', 'Рельсы в небе', 'Ветреный склон', 'Полярная ночь', 'Небесная станция'],
+      goals: [55, 110, 175, 240, 320, 430],
+      power: 'Запасной прыжок',
+      action: 'Оттолкнуться в воздухе при падении',
+      rules: ['Доберись до отметки', 'Зайди чуть выше', 'Выбирай следующую площадку', 'Удержи высоту на длинном маршруте'],
+      reward: 'Знаки метеостанций'
+    },
     orbit: {
       name: 'Звёздный курьер',
       chapters: ['Первая посылка', 'Лунные станции', 'Солнечный ветер', 'Обратная орбита', 'Дальний рейс', 'Край галактики'],
@@ -162,7 +171,8 @@
     hill: 600,
     bubbles: 600,
     sort: 900,
-    words: 180
+    words: 180,
+    summit: 180
   };
 
   function speciesGoal(goal) {
@@ -183,8 +193,6 @@
   }
 
   const legacyLessons={typing:specs.typing,debug:specs.debug};
-  Object.assign(specs,window.ArcadeFrontiers?.specs()||{});
-  for(const id of window.ArcadeFrontiers?.games.map(g=>g.id)||[])limit[id]=180;
   specs.typing={...specs.typing,chapters:ArcadeLessons.typingTopics,
     goals:[25,40,60,80,100,120,150,180]};
   specs.debug={...specs.debug,chapters:ArcadeLessons.topics,goals:[2,3,4,4,5,6,7,8]};
@@ -210,6 +218,7 @@
       bubbles: 30,
       runner: 2,
       hill: 40,
+      summit: 12,
       words: 2,
       bugs: 2,
       memory: 2
@@ -371,14 +380,10 @@
     const j = w.journey;
     if (!j || w.ended || (j.used >= j.charges && !j.swapSelecting)) return false;
     if(w.frontier){
-      const f=w.frontier;
-      if(w.id==='plane')f.fuel=Math.min(100,f.fuel+35);
-      else if(w.id==='evolve')f.oxygen=f.maxOxygen;
-      else if(w.id==='ocean')f.air=Math.min(100,f.air+35);
-      else if(w.id==='menagerie')f.health=Math.min(5,f.health+1);
-      else f.invincible=3;
+      w.frontier.oxygen = w.frontier.maxOxygen;
       j.used++;j.inputs++;H.emit(w,'power');return true;
     }
+    if (w.id === 'summit' && !ArcadeSummit.rescue(w)) return false;
     if (w.id === 'orbit') {
       if (j.correction) return false;
       j.correction = true;
@@ -569,6 +574,7 @@
     if (w.id === 'blocks') return [w.lines >= Math.ceil(j.goal / 200), (j.bestCombo || 0) >= 2];
     if (w.id === 'runner') return [w.jumps <= j.goal + 2, w.jumps <= j.goal];
     if (w.id === 'hill') return [w.hill.fuel>=20,w.hill.fuel>=40&&j.used===0];
+    if (w.id === 'summit') return [j.used <= 1, j.used === 0];
     if (w.id === 'bubbles') return [j.movesUsed <= Math.ceil(j.goal / 18) + 10, j.movesUsed <= Math.ceil(j.goal / 30) + 5];
     if (w.id === 'sort') return j.routeVersion===2?
       [j.movesUsed<=j.sortSilver,j.movesUsed<=j.sortGold&&j.used===0]:

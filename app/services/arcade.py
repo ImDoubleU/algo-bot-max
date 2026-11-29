@@ -39,11 +39,9 @@ GAMES = {
     "bubbles": (200, [1500, 3000, 5000]),
     "sort": (3, [4, 5, 5]),
     "words": (10, [24, 32, 40]),
-    "ocean": (120, [360, 600, 900]),
-    "slap": (150, [450, 750, 1200]),
-    "plane": (600, [4000, 9000, 15000]),
-    "menagerie": (1200, [4000, 8000, 16000]),
+    "summit": (120, [450, 850, 1500]),
 }
+RETIRED_GAMES = ("ocean", "slap", "plane", "menagerie")
 POINTS = [100, 80, 65, 55, 45, 35, 25, 20, 15, 10]
 PRIZES = [100, 75, 50]
 FIRST_GOAL_REWARD = 5
@@ -381,9 +379,11 @@ class ArcadeStore:
             if count >= 30:
                 raise ArcadeError("Слишком много новых попыток. Подожди минуту.")
             secret = db.execute("SELECT value FROM arcade_meta WHERE key='secret'").fetchone()[0]
-            controls = (
-                "pedals" if game == "hill" else "sort-series-v1" if game == "sort" else device
-            )
+            controls = {
+                "hill": "pedals",
+                "sort": "sort-series-v1",
+                "summit": "steering",
+            }.get(game, device)
             challenge = f"v3:{season_key(self.clock())}:{game}:{controls}".encode()
             seed = int.from_bytes(
                 hmac.new(secret.encode(), challenge, hashlib.sha256).digest()[:4], "big"
@@ -428,14 +428,8 @@ class ArcadeStore:
                 setup["lessonVersion"] = 2
             if game == "evolve":
                 setup["evolveRules"] = 3
-            if game == "plane":
-                latest = db.execute(
-                    "SELECT report FROM arcade_runs WHERE player=? AND game='plane' "
-                    "AND json_extract(report,'$.details.blueprint') IS NOT NULL "
-                    "ORDER BY created DESC,rowid DESC LIMIT 1", (player,),
-                ).fetchone()
-                if latest:
-                    setup["planeBuild"] = json.loads(latest[0]).get("details", {}).get("blueprint")
+            if game == "summit":
+                setup["summitRules"] = 2
             if journey:
                 setup["journey"] = journey
                 seed = int.from_bytes(
@@ -464,7 +458,12 @@ class ArcadeStore:
             row = db.execute(
                 "SELECT * FROM arcade_sessions WHERE id=? AND player=?", (session, player)
             ).fetchone()
-            if not row or row["status"] == "finished" or self.clock() - row["created"] > 7200:
+            if (
+                not row
+                or row["game"] in RETIRED_GAMES
+                or row["status"] == "finished"
+                or self.clock() - row["created"] > 7200
+            ):
                 raise ArcadeError("Эта попытка уже закрыта. Начни новую игру.")
             if action in ("pause", "resume") and json.loads(row["setup"]).get("continuous"):
                 raise ArcadeError("В этой партии время идёт без пауз.")
@@ -494,6 +493,8 @@ class ArcadeStore:
                 "SELECT * FROM arcade_runs WHERE session=? AND player=?", (session, player)
             ).fetchone()
             if previous:
+                if previous["game"] in RETIRED_GAMES:
+                    raise ArcadeError("Эта игра удалена из библиотеки.")
                 self._credit(db, player)
                 return {
                     "run": {
@@ -510,7 +511,12 @@ class ArcadeStore:
             row = db.execute(
                 "SELECT * FROM arcade_sessions WHERE id=? AND player=?", (session, player)
             ).fetchone()
-            if not row or row["started"] is None or self.clock() - row["created"] > 7200:
+            if (
+                not row
+                or row["game"] in RETIRED_GAMES
+                or row["started"] is None
+                or self.clock() - row["created"] > 7200
+            ):
                 raise ArcadeError("Попытка не найдена или истекла. Начни новую игру.")
             active = (row["paused"] or self.clock()) - row["started"] - row["pause_seconds"]
             if not isinstance(ticks, int) or ticks < 0 or ticks / 60 > active + 0.18:
@@ -722,6 +728,8 @@ class ArcadeStore:
                 continue
             if game == "evolve" and details.get("frontierRules") != 1:
                 continue
+            if game == "summit" and details.get("summitRules") != 2:
+                continue
             key = (
                 -row["rank_score"],
                 -details.get("accuracy", 0) if game == "typing" else 0,
@@ -850,6 +858,8 @@ class ArcadeStore:
             )
 
     def board(self, game="overall", period="week", device="keyboard", viewer=None):
+        if game in RETIRED_GAMES:
+            raise ArcadeError("Эта игра удалена из библиотеки.")
         self.maintain()
         period = "all" if period == "all" else season_key(self.clock())
         with self.db() as db:
@@ -896,8 +906,9 @@ class ArcadeStore:
                 for r in db.execute(
                     "SELECT id,session,player,game,mode,device,week,created,score,rank_score,"
                     "report,ticks,accepted FROM arcade_runs WHERE player=? "
+                    "AND game NOT IN (?,?,?,?) "
                     "ORDER BY created DESC LIMIT 150",
-                    (player,),
+                    (player, *RETIRED_GAMES),
                 )
             ]
             for row in rows:
@@ -983,17 +994,18 @@ class ArcadeStore:
             journeys = arcade_journey.progress(db, player)
             # Retired games keep earned permanent mastery and their full ledger.
             mastery_journeys = dict(journeys)
-            legacy = db.execute(
-                "SELECT COUNT(*),COALESCE(SUM(stars),0) FROM arcade_journeys "
-                "WHERE player=? AND game='runner'",
-                (player,),
-            ).fetchone()
-            if legacy[0]:
-                mastery_journeys["runner"] = dict(cleared=legacy[0], stars=legacy[1])
+            retired = ("runner", *RETIRED_GAMES)
+            for game, cleared, stars in db.execute(
+                "SELECT game,COUNT(*),SUM(stars) FROM arcade_journeys "
+                "WHERE player=? AND game IN (?,?,?,?,?) GROUP BY game",
+                (player, *retired),
+            ):
+                mastery_journeys[game] = dict(cleared=cleared, stars=stars)
             legacy_badges = [
-                dict(game="runner", tier=int(a["id"].rsplit(":", 1)[1]), unlocked=True)
+                dict(game=game, tier=int(a["id"].rsplit(":", 1)[1]), unlocked=True)
+                for game in retired
                 for a in awards
-                if a["id"].startswith(f"master3:{player}:runner:")
+                if a["id"].startswith(f"master3:{player}:{game}:")
             ]
             standing = next(
                 (r for r in self._overall(db, season_key(self.clock())) if r["player"] == player),
@@ -1087,12 +1099,12 @@ class ArcadeStore:
     def replay(self, player, run):
         with self.db() as db:
             row = db.execute(
-                """SELECT r.actions,r.ticks,s.setup FROM arcade_runs r JOIN arcade_sessions s
+                """SELECT r.actions,r.ticks,r.game,s.setup FROM arcade_runs r JOIN arcade_sessions s
                 ON s.id=r.session
               WHERE r.id=? AND r.player=?""",
                 (run, player),
             ).fetchone()
-            if not row:
+            if not row or row["game"] in RETIRED_GAMES:
                 raise ArcadeError("Эта партия не найдена.")
             return {
                 "setup": json.loads(row["setup"]),
