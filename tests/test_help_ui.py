@@ -777,7 +777,7 @@ def test_video_error_keeps_transcript_and_support(help_session, surface, failure
         assert download.is_visible()
         href = download.get_attribute("href")
         assert urlsplit(href).path == f"/miniapp/static/assets/help/guides/{clip['id']}.mp4"
-        assert parse_qs(urlsplit(href).query).get("v") == ["0.92.1"]
+        assert parse_qs(urlsplit(href).query).get("v") == [clip["assetVersion"]]
     else:
         item = next(item for item in data["items"] if item["question"] == question)
         assert all(step in faq(page, question).inner_text() for step in item["steps"])

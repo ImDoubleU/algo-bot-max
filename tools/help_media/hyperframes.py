@@ -8,7 +8,6 @@ from html import escape
 from pathlib import Path
 from string import Template
 
-import imageio_ffmpeg
 from capture_hyperframes import HEIGHT
 from playwright.sync_api import sync_playwright
 
@@ -131,10 +130,13 @@ def render_frames(browser, project, guide, dimensions, poster):
 
 
 def encode(manifest, destination, duration):
+    import imageio_ffmpeg
+
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     for quality in (24, 27, 30, 33):
         subprocess.run(
             [
-                imageio_ffmpeg.get_ffmpeg_exe(),
+                ffmpeg,
                 "-hide_banner",
                 "-loglevel",
                 "error",
