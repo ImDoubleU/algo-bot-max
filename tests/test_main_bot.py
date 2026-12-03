@@ -517,6 +517,36 @@ def test_unique_staff_invitation_is_activated_immediately() -> None:
     assert backend.staff_invitation_calls[0]["token"] == token
 
 
+def test_used_staff_invitation_points_to_miniapp(monkeypatch) -> None:
+    backend = FakeBackendClient()
+
+    def redeem_used_invitation(**kwargs):
+        raise max_bot.BackendApiError(
+            "HTTP 409 Conflict",
+            status_code=409,
+            detail="Это приглашение уже использовано",
+        )
+
+    monkeypatch.setattr(backend, "redeem_staff_invitation", redeem_used_invitation)
+    bot = LongPollingBot(FakeMaxClient(), backend_client=backend, default_tenant_slug="n-novgorod")
+
+    response = bot.handle_contact_payload_response(
+        payload="staffi_AbCdEfGhIjKlMnOpQrStUvWxYz_12345",
+        user_id=902,
+        username="teacher_demo",
+        display_name="Преподаватель Демо",
+    )
+
+    assert response is not None
+    assert "ссылка-приглашение уже использована" in response.text
+    assert "нажмите «Открыть» внизу чата" in response.text
+    assert any(
+        button["text"] == "Открыть рабочий кабинет"
+        for row in response.attachments[0]["payload"]["buttons"]
+        for button in row
+    )
+
+
 def test_student_invitation_confirms_binding_without_promising_access(monkeypatch) -> None:
     backend = FakeBackendClient(linked=False)
     monkeypatch.setattr(

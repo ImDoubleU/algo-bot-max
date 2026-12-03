@@ -669,6 +669,13 @@ class LongPollingBot:
                 display_name=display_name,
             )
         except BackendApiError as exc:
+            if exc.status_code == 409 and exc.detail == "Это приглашение уже использовано":
+                return BotResponse(
+                    "Эта ссылка-приглашение уже использована и больше не работает. "
+                    "Повторно переходить по ней не нужно.\n\n"
+                    "Чтобы попасть в миниприложение, нажмите «Открыть» внизу чата.",
+                    self.main_menu_attachments(user_id),
+                )
             return BotResponse(
                 (
                     "Не удалось активировать приглашение сотрудника.\n\n"
