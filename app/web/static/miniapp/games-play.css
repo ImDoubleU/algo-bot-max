@@ -9,6 +9,7 @@
 .game-dialog .game-close, .game-dialog .game-menu-back { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; padding: 0; border: 1px solid #e1d9eb; background: #f7f4fb; color: #776487; border-radius: 12px; line-height: 1; }
 .game-dialog .game-leaders-button { position: static; display: grid; place-items: center; align-self: center; flex: 0 0 44px; width: 44px; height: 44px; margin: 0; padding: 10px; border: 1px solid #e6d8b4; border-radius: 12px; background: #fff4d6; color: #94702f; line-height: 1; transform: none; }
 .game-dialog .game-leaders-button svg { display: block; width: 24px; height: 24px; }
+.game-dialog > header :is(.game-close, .game-leaders-button) { align-self: center; margin: 0; transform: none; }
 .game-dialog.is-learning > header .game-menu-back { border-color: #e1d9eb; background: #f7f4fb; color: #776487; }
 .game-dialog .game-hud { padding: 12px 18px; gap: 10px; font-size: 14px; color: #70617c; background: #fff; flex-wrap: wrap; }
 .game-dialog .game-hud > span { font-size: 14px; }

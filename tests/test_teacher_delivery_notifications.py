@@ -33,6 +33,8 @@ class FakeMax:
 
 
 async def test_teacher_delivery_batches_and_retries_from_delivery_stage(db_session, monkeypatch):
+    monkeypatch.setenv("MAX_BOT_USERNAME", "test_shop_bot")
+    monkeypatch.setenv("MAX_MINIAPP_URL", "https://example.test/miniapp")
     db = db_session
     student = await seed_linked_student(db)
     product, inventory = await seed_product(db, student)
@@ -123,6 +125,7 @@ async def test_teacher_delivery_batches_and_retries_from_delivery_stage(db_sessi
     assert len(client.messages) == 1
     message = client.messages[0]
     assert message["user_id"] == teachers[0].max_user_id
+    assert message["attachments"][0]["payload"]["buttons"][0][0]["payload"] == "orders_to_issue"
     assert f"{student.display_name} — Союзный 45 — {product.name} × 1" in message["text"]
     assert f"Борис — Вторая площадка — {product.name} × 2" in message["text"]
     assert all(part not in message["text"] for part in ("Склад", "Забрать", "Игорь", "× 4", "× 5"))
@@ -130,6 +133,8 @@ async def test_teacher_delivery_batches_and_retries_from_delivery_stage(db_sessi
     Clock.current = first_due + timedelta(minutes=10)
     assert await notifications.deliver_next_teacher_digest(db, client)
     assert client.messages[-1]["user_id"] == teachers[1].max_user_id
+    button = client.messages[-1]["attachments"][0]["payload"]["buttons"][0][0]
+    assert button["payload"] == f"order_{orders[2].id}"
     assert "Игорь" in client.messages[-1]["text"]
     Clock.current = first_due + timedelta(minutes=30)
     assert await notifications.deliver_next_teacher_digest(db, client)

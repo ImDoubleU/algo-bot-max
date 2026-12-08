@@ -142,7 +142,8 @@ def test_medals_need_strong_scores_and_quality_not_a_basic_goal(store):
         assert not store._master(game, goal, {}, 0)
         assert targets == sorted(targets)
     assert MEDAL_REWARDS == [3, 5, 10]
-    assert len(GAMES) * (FIRST_GOAL_REWARD + sum(MEDAL_REWARDS)) == 460
+    assert len(GAMES) == 17
+    assert len(GAMES) * (FIRST_GOAL_REWARD + sum(MEDAL_REWARDS)) == 391
     assert not store._master("typing", 400, {"accuracy": 98}, 2)
     assert store._master("typing", 400, {"accuracy": 99}, 2)
     assert not store._master("react", 15, {"reactionMs": 221, "mistakes": 0}, 2)
@@ -166,14 +167,14 @@ def test_weekly_boundary_inside_a_season_keeps_a_valid_attempt_ranked(store):
 
 @pytest.mark.parametrize(
     "prize,expected",
-    [(0, [460, 0, 0]), (50, [560, 100, 100]), (75, [610, 150, 150]), (100, [660, 200, 200])],
+    [(0, [391, 0, 0]), (50, [491, 100, 100]), (75, [541, 150, 150]), (100, [591, 200, 200])],
 )
 def test_calendar_projection_uses_lifetime_rewards_and_two_fortnightly_payouts(prize, expected):
     months = project(date(2026, 11, 3), prize)
     assert [m["credited"] for m in months] == expected
     assert [m["pending"] for m in months] == [0, 0, 0]
     assert [m["start"] for m in months] == ["2026-11-03", "2026-12-03", "2027-01-03"]
-    assert [m["credited"] for m in project(date(2026, 11, 3), medals=False)] == [100, 0, 0]
+    assert [m["credited"] for m in project(date(2026, 11, 3), medals=False)] == [85, 0, 0]
 
 
 @pytest.mark.parametrize("game", ["typing", "react", "memory", "words", "kopatych"])

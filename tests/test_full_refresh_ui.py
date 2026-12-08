@@ -9,14 +9,16 @@ feedback_browser = _browser
 
 
 def test_refresh_assets_keep_their_version_with_the_pilot_enabled():
+    import re
     from pathlib import Path
 
     source = (Path(__file__).parents[1] / "app/web/static/miniapp/index.html").read_text(
         encoding="utf-8"
     )
     injected = inject_pilot(source, [53364725])
-    assert 'app-core.js?rev=0.92.7"' in injected
-    assert 'app-shell.js?rev=0.92.7"' in injected
+    assets = re.findall(r'app-(?:core|shell)\.js\?rev=[^"]+', source)
+    assert len(assets) == 2
+    assert all(asset in injected for asset in assets)
 
 
 @pytest.fixture
@@ -32,7 +34,7 @@ def refresh_page(feedback_browser):
     page.evaluate("""() => {
       window.refreshCalls = []; window.notices = [];
       showNotice = (message, tone) => notices.push({message, tone});
-      for (const name of ['loadSession', 'loadCatalog', 'loadOpsSummary', 'loadBankData',
+      for (const name of ['loadSession', 'loadCatalog', 'loadBankData',
           'loadAdminStudents', 'loadTeacherInvitations', 'loadParentInvitations',
           'loadBroadcastHistory', 'loadBroadcastTargetOptions', 'loadAccrualReport',
           'pizzaLoad', 'supportLoadContext', 'supportLoadInbox', 'refreshFeedbackData',
@@ -67,7 +69,7 @@ def test_refresh_all_accessible_data_and_preserve_product_draft(refresh_page):
     page.wait_for_function("!state.refreshing")
     names = page.evaluate("refreshCalls.map(x => x.name)")
     assert set(names) >= {
-        "loadSession", "loadCatalog", "loadOpsSummary", "loadBankData", "loadAdminStudents",
+        "loadSession", "loadCatalog", "loadBankData", "loadAdminStudents",
         "loadTeacherInvitations", "loadParentInvitations", "history:actions", "history:audit",
         "loadBroadcastHistory", "loadBroadcastTargetOptions", "loadAccrualReport", "pizzaLoad",
         "supportLoadContext", "supportLoadInbox", "refreshFeedbackData",

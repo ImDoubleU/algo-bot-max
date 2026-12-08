@@ -2,6 +2,7 @@ import pytest
 
 from tests.test_feedback_workspace_ui import feedback_browser as _feedback_browser
 from tests.test_feedback_workspace_ui import feedback_page as _feedback_page
+from tests.test_feedback_workspace_ui import open_feedback_schedule
 
 feedback_browser = _feedback_browser
 feedback_page = _feedback_page
@@ -19,7 +20,7 @@ def test_added_lesson_33_generates_template_and_attendance_without_course_text(
         rows:feedbackSeries(course,'2026-01-03',1,1,32,7,feedbackState.catalog)};
       feedbackState.messages=Object.create(null);feedbackSelectGroup(group);await renderFeedback();
     }""")
-    page.locator(".feedback-schedule-settings > summary").click()
+    open_feedback_schedule(page)
     page.locator("[data-feedback-add-custom]").click()
     assert page.locator('[data-feedback-schedule-row] [name="topic"]').input_value() == ""
     page.locator('#feedbackScheduleForm [type="submit"]').click()

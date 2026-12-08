@@ -44,7 +44,7 @@ class PizzaActor:
 
     @property
     def director(self):
-        return bool(self.roles & {StaffRole.SUPERADMIN, StaffRole.PARTNER_DIRECTOR})
+        return bool(self.roles & {StaffRole.SUPERADMIN, StaffRole.PARTNER_DIRECTOR, StaffRole.ADMIN})
 
 
 def utc(value):
@@ -74,7 +74,7 @@ async def teacher_students(db, actor):
         )
     )
     if actor.director:
-        if StaffRole.SUPERADMIN in actor.roles:
+        if actor.roles & {StaffRole.SUPERADMIN, StaffRole.ADMIN}:
             return students
         scope = await staff_venue_scope_ids(
             db,
@@ -144,7 +144,7 @@ async def notice(db, campaign, account_id, event, message):
 async def director_can_manage(db, actor, campaign):
     if not actor.director or campaign.tenant_id != actor.tenant.id:
         return False
-    if StaffRole.SUPERADMIN in actor.roles:
+    if actor.roles & {StaffRole.SUPERADMIN, StaffRole.ADMIN}:
         return True
     scope = await staff_venue_scope_ids(
         db,

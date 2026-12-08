@@ -208,7 +208,7 @@ function pizzaMergedLedger(rows) {
     formatDate(entry.created_at),
     `${entry.reason}${entry.comment ? ` · ${entry.comment}` : ""}`,
     `${entry.direction === "debit" ? "-" : "+"}${pizzaNumber(entry.amount)} AC`,
-    entry.student_id, "purchase", entry.id, entry.created_at,
+    entry.student_id, "collection", entry.id, entry.created_at,
   ]);
   const ids = new Set(items.map(row=>row[5]));
   return [...rows.filter(row=>!ids.has(row[5])), ...items]
@@ -225,9 +225,10 @@ function renderPizzaOrderHistory() {
   root.hidden = !history.length;
   root.innerHTML = history.length ? `<h3>Групповые сборы</h3>${history.map(c=>{
     const refunded = c.refunded;
-    const status = refunded ? "Взнос возвращён" : c.status === "open" ? "Взнос внесён" : "Сумма собрана";
+    const status = refunded ? "Возвращено" : "Внесено";
     const date = new Intl.DateTimeFormat("ru-RU", {timeZone:"Europe/Moscow", dateStyle:"medium", timeStyle:"short"}).format(new Date(c.refunded_at || c.contributed_at));
-    return `<article class="pizza-history-card" data-pizza-history="${c.id}"><span class="pizza-history-icon"><i data-lucide="${refunded ? "undo-2" : pizzaOfferIcon(c)}"></i></span><div><strong>${pizzaEscape(c.title)}</strong><span>${pizzaEscape(c.group_name)}</span><small>${pizzaEscape(date)} МСК</small></div><div class="pizza-history-outcome"><span class="${refunded ? "is-refunded" : ""}">${status}</span><strong>${pizzaNumber(c.share)} AC</strong></div><button class="pizza-text-button" data-pizza-details="${c.id}">Подробнее<i data-lucide="chevron-right"></i></button></article>`;
+    const collected = ["funded", "paid", "ordered", "delivered"].includes(c.status);
+    return `<article class="pizza-history-card" data-pizza-history="${c.id}"><span class="pizza-history-icon"><i data-lucide="${refunded ? "undo-2" : pizzaOfferIcon(c)}"></i></span><div><strong>${pizzaEscape(c.title)}</strong><span>${pizzaEscape(c.group_name)}</span><small>${pizzaEscape(date)} МСК</small></div><div class="pizza-history-outcome"><strong class="${refunded ? "is-refunded" : ""}">${status} ${pizzaNumber(c.share)} АС</strong>${collected ? "<span>Сумма собрана</span>" : ""}</div><button class="pizza-text-button" data-pizza-details="${c.id}">Подробнее<i data-lucide="chevron-right"></i></button></article>`;
   }).join("")}` : "";
   refreshIcons();
   return history.length;

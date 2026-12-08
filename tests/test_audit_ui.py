@@ -23,8 +23,9 @@ def test_general_history_global_scope_is_visible_and_superadmin_only(binding_bro
           payload: {binding_subject: {confirmed: true}}
         }]}), {status: 200});
       };
-      setView('admin'); await loadAuditFeed('actions', true);
+      setView('admin');
     }""")
+    page.wait_for_function("historyScopeCalls.length === 1 && auditFeed('actions').loaded")
     scope = page.locator('.audit-school-scope select')
     assert scope.is_visible() and scope.input_value() == "true"
     assert page.evaluate("historyScopeCalls[0].all_tenants") == "true"
@@ -114,8 +115,9 @@ def test_attention_filter_sends_composite_outcome_and_resets_existing_results(bi
             id: status, title: status, status, created_at: '2026-10-10T09:00:00Z', payload: {}
           }))}), {status: 200});
       };
-      setView('admin'); await loadAuditFeed('audit', true);
+      setView('admin');
     }""")
+    page.wait_for_function("filterCalls.length === 1 && auditFeed('audit').loaded")
     page.locator('[data-audit-toggle="audit"]').click()
     result = page.locator('[data-audit-kind="audit"][data-audit-field="outcome"]')
     assert result.locator('option[value="attention"]').inner_text() == "Требует внимания"

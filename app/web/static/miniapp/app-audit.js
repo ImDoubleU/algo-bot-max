@@ -97,18 +97,26 @@ function auditFacts(entry) {
   const p = entry.payload || {};
   const facts = adminHistoryFacts(entry).filter(([name]) => name !== "Роль" || !p.actor_role).map(([name, value]) => [name, auditReadable(value)]);
   const add = (label, value) => { if (value !== undefined && value !== null && value !== "" && !facts.some(([key]) => key === label)) facts.push([label, auditReadable(value)]); };
-  add("Ученик", p.student_name); add("Группа", p.group_name); add("Способ входа", p.source);
+  add("Ученик", p.student_name); add("Группа", p.group_name); add("Площадка", p.venue_name); add("Способ входа", p.source);
   if (p.from_status || p.to_status) add("Изменение", `${auditReadable(p.from_status)} → ${auditReadable(p.to_status)}`);
   if (p.previous_balance !== undefined) add("Баланс", `${p.previous_balance} → ${p.new_balance} AC`);
   if (p.from_quantity !== undefined) add("Остаток", `${p.from_quantity} → ${p.to_quantity}`);
   add("Начислено", p.amount ? `${p.amount} AC` : ""); add("Возвращено", p.refund_astrocoins ? `${p.refund_astrocoins} AC` : "");
   add("Детей в семье", p.total_links > 1 ? p.total_links : ""); add("Привязок создано", p.created_links || ""); add("Привязок восстановлено", p.reactivated_links || "");
   add("MAX ID получателя", p.target_max_user_id); add("Повторных попыток", p.attempts);
-  if (p.before && p.after) {
-    const names = { first_name: "Имя", last_name: "Фамилия", group_name: "Группа", course_name: "Курс", teacher_name: "Преподаватель", venue_name: "Площадка", birth_date: "Дата рождения" };
-    Object.keys(p.after).filter((key) => JSON.stringify(p.before[key]) !== JSON.stringify(p.after[key])).forEach((key) => add(names[key] || key, `${auditReadable(p.before[key])} → ${auditReadable(p.after[key])}`));
-  }
   return facts.slice(0, 12);
+}
+
+function auditChanges({ before, after }) {
+  if (!before || !after) return [];
+  const labels = {
+    first_name: "Имя", last_name: "Фамилия", group_name: "Группа", course_name: "Курс",
+    teacher_name: "Преподаватель", venue_name: "Площадка", birth_date: "Дата рождения", status: "Статус",
+  };
+  return Object.entries(after)
+    .filter(([key, value]) => JSON.stringify(before[key]) !== JSON.stringify(value))
+    .slice(0, 12)
+    .map(([key, value]) => [labels[key] || key, auditReadable(before[key]), auditReadable(value)]);
 }
 
 function isAuditAccrual(entry) {
@@ -164,8 +172,8 @@ function auditPersonMarkup(person, entry) {
   const name = auditPersonNameMarkup(person, entry);
   return `<div class="audit-person" ${person.actor ? 'data-audit-actor' : ""}>
     <span class="audit-person-role">${escapeHtml(person.role)}</span>
-    <div class="audit-person-name">${name}${person.current ? '<small class="audit-current" title="Текущая привязка; состояние на момент события может отличаться">сейчас</small>' : ""}</div>
-    <div class="audit-person-ids">${person.ids.map((id) => `<code>MAX ID ${escapeHtml(id)}${person.currentIds?.includes(id) ? ' <small class="audit-current">сейчас</small>' : ""}</code>`).join("")}${person.lmsId ? `<code>LMS ID ${escapeHtml(person.lmsId)}</code>` : ""}</div>
+    <div class="audit-person-name">${name}${person.current ? '<small class="audit-current">Текущая связь</small>' : ""}</div>
+    <div class="audit-person-ids">${person.ids.map((id) => `<code>MAX ID ${escapeHtml(id)}${person.currentIds?.includes(id) ? ' <small class="audit-current">Текущая связь</small>' : ""}</code>`).join("")}${person.lmsId ? `<code>LMS ID ${escapeHtml(person.lmsId)}</code>` : ""}</div>
   </div>`;
 }
 
@@ -188,8 +196,8 @@ function auditParticipantsMarkup(model, entry, showActor = true) {
 
 function auditEventTitle(entry) {
   if (entry.payload.binding_subject) return entry.title;
-  if (entry.action === "student_qr_access_link.created") return entry.payload.created === false ? "Повторный вход по QR-коду" : "Подключение по QR-коду";
-  if (entry.action === "contact_access_links.created") return entry.payload.created_links || entry.payload.reactivated_links ? "Подключение по ссылке" : "Повторный вход по ссылке";
+  if (entry.action === "student_qr_access_link.created") return entry.payload.created === false ? "Ученик повторно открыл QR-код" : "Создана связь с учеником";
+  if (entry.action === "contact_access_links.created") return entry.payload.created_links || entry.payload.reactivated_links ? "Создана связь с родителем" : "Родитель повторно открыл ссылку";
   return entry.title;
 }
 
@@ -304,19 +312,47 @@ function auditCards(rows, full = false, {grouped = false, hideActor = false, sho
     const status = {success: ["check", "Выполнено"], denied: ["shield-alert", "Отказ"], error: ["circle-x", "Не выполнено"], partial: ["triangle-alert", "Выполнено частично"], pending: ["clock", "В обработке"]}[entry.status] || ["info", "Событие"];
     const model = auditPeople(entry);
     const binding = !full && Boolean(entry.payload.binding_subject);
-    const facts = binding ? [] : auditFacts(entry).filter(([key]) => !["Роль", "Способ входа", "Детей в семье", "Привязок создано", "Привязок восстановлено"].includes(key) && !(key === "Ученик" && model.people.some((person) => person.studentId)) && !(key === "Группа" && model.contexts.length));
+    const relatedOrder = !full && entry.category === "Заказы" && ordersForCurrentRole().find((order) =>
+      order.backendId === entry.entityId || (entry.payload.order_number && entry.tenantSlug === order.tenantSlug && String(order.id) === String(entry.payload.order_number)),
+    );
+    const changes = binding ? [] : auditChanges(entry.payload);
+    const changedFields = new Set(changes.map(([key]) => key));
+    const contexts = model.contexts.map(({group, teacher, teacherId}) => ({
+      group: changedFields.has("Группа") ? "" : group,
+      teacher: changedFields.has("Преподаватель") ? "" : teacher,
+      teacherId,
+    })).filter(({group, teacher}) => group || teacher);
+    const facts = binding ? [] : auditFacts(entry).filter(([key]) =>
+      !["Роль", "Способ входа", "Детей в семье", "Привязок создано", "Привязок восстановлено"].includes(key)
+      && !changedFields.has(key)
+      && !(key === "Ученик" && model.people.some((person) => person.studentId))
+      && !(key === "Группа" && contexts.some((context) => context.group))
+      && !(key === "Заказ" && relatedOrder),
+    );
+    const participants = auditParticipantsMarkup(model, entry, !hideActor);
+    const contextFacts = contexts.map(({group, teacher, teacherId}) => `
+      ${group ? `<div><dt>Группа</dt><dd>${escapeHtml(group)}</dd></div>` : ""}
+      ${teacher ? `<div><dt>Преподаватель</dt><dd>${escapeHtml(teacher)}${teacherId ? ` <code>MAX ID ${escapeHtml(teacherId)}</code>` : ""}</dd></div>` : ""}
+    `).join("");
+    const eventFacts = facts.map(([key, value]) => `<div><dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("");
+    const changedValues = changes.map(([key, before, after]) => `<div><dt>${escapeHtml(key)}</dt>
+      <dd class="audit-changed-value"><span>${escapeHtml(before)}</span><i data-lucide="arrow-right" aria-hidden="true"></i><strong>${escapeHtml(after)}</strong></dd></div>`).join("");
     const studentDetails = binding ? "" : model.people.filter((person) => person.studentId).map((person) => `<div><dt>${escapeHtml(person.name)}</dt><dd>ID ${escapeHtml(person.studentId)}${person.crmId ? ` · CRM ID ${escapeHtml(person.crmId)}` : ""}</dd></div>`).join("");
     const diagnostics = full ? `<div><dt>Событие</dt><dd>${escapeHtml(entry.action)}</dd></div><div><dt>Запись</dt><dd>${escapeHtml(entry.id)}</dd></div>${entry.requestId ? `<div><dt>Запрос</dt><dd>${escapeHtml(entry.requestId)}</dd></div>` : ""}${entry.ipAddress ? `<div><dt>IP</dt><dd>${escapeHtml(entry.ipAddress)}</dd></div>` : ""}<div><dt>Объект</dt><dd>${escapeHtml([entry.entityType, entry.entityId].filter(Boolean).join(" · "))}</dd></div>` : "";
     return `${heading}<article class="audit-event is-${escapeHtml(entry.status)}" data-audit-entry="${escapeHtml(entry.id)}">
       <span class="audit-icon" role="img" aria-label="${status[1]}"><i data-lucide="${status[0]}" aria-hidden="true"></i></span>
       <div class="audit-copy">
-        <div class="audit-heading"><div class="audit-title"><strong>${escapeHtml(auditEventTitle(entry))}</strong>${entry.status !== "success" ? `<span class="audit-badge">${status[1]}</span>` : ""}</div><time datetime="${escapeHtml(entry.createdAt)}" title="Время Москвы">${escapeHtml(auditTime(entry.createdAt))}</time></div>
+        <div class="audit-heading"><div class="audit-title">
+          <strong class="audit-event-title">${escapeHtml(auditEventTitle(entry))}</strong>
+          ${relatedOrder ? `<button class="audit-student-link" type="button" data-open-order="${escapeHtml(relatedOrder.backendId || relatedOrder.id)}">Заказ №${escapeHtml(relatedOrder.id)}<i data-lucide="arrow-up-right"></i></button>` : ""}
+          ${entry.status !== "success" ? `<span class="audit-badge">${status[1]}</span>` : ""}</div><time datetime="${escapeHtml(entry.createdAt)}" title="Время Москвы">${escapeHtml(auditTime(entry.createdAt))}</time></div>
         ${full ? auditLinkTargetMarkup(entry) : ""}
-        ${auditParticipantsMarkup(model, entry, !hideActor)}
+        ${participants || contextFacts || eventFacts || changedValues ? `<div class="audit-event-body">
+          ${participants ? `<div class="audit-participants">${participants}</div>` : ""}
+          ${contextFacts || eventFacts || changedValues ? `<dl class="audit-context">${changedValues}${eventFacts}${contextFacts}</dl>` : ""}
+        </div>` : ""}
         ${binding ? historyBindingTargetMarkup(entry) : ""}
-        ${model.contexts.length ? `<div class="audit-context">${model.contexts.map((context) => `<div>${context.group ? `<span><small>Группа</small>${escapeHtml(context.group)}</span>` : ""}${context.teacher ? `<span><small>Преподаватель</small>${escapeHtml(context.teacher)}${context.teacherId ? ` <code>MAX ID ${escapeHtml(context.teacherId)}</code>` : ""}</span>` : ""}</div>`).join("")}</div>` : ""}
         ${entry.explanation ? `<p class="audit-explanation">${escapeHtml(entry.explanation)}</p>` : ""}
-        ${facts.length ? `<dl class="audit-facts">${facts.map(([key, value]) => `<div><dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>` : ""}
         <div class="audit-footer"><div class="audit-tags">${entry.payload.source ? `<span>${escapeHtml(auditReadable(entry.payload.source))}</span>` : `<span>${escapeHtml(entry.category)}</span>`}${(full || showTenants) && entry.tenantName ? `<span>${escapeHtml(entry.tenantName)}</span>` : ""}</div>
           ${studentDetails || full ? `<details class="audit-details ${full ? "audit-technical" : ""}"><summary>${full ? "Детали аудита" : "ID ученика"}</summary><div class="audit-detail-content"><dl class="audit-facts">${studentDetails}${diagnostics}</dl>${full ? `<pre>${escapeHtml(JSON.stringify(entry.payload, null, 2))}</pre>` : ""}</div></details>` : ""}
         </div>
@@ -327,13 +363,18 @@ function auditCards(rows, full = false, {grouped = false, hideActor = false, sho
 
 function auditPanel(kind, compact = false) {
   const feed = auditFeed(kind); const f = feed.filters; const full = kind === "audit";
+  const isMainHistory = kind === "actions" && !compact;
   const attrs = (field) => `data-audit-field="${field}" data-audit-kind="${escapeHtml(kind)}"`;
   const title = full ? "Аудит действий" : kind === "bindings" ? "История подключений" : "История действий";
+  const refreshAttrs = `type="button" data-audit-refresh="${escapeHtml(kind)}" ${feed.loading ? "disabled" : ""}`;
+  const search = `<input type="search" maxlength="120" ${attrs("q")} value="${escapeHtml(f.q)}" placeholder="${isMainHistory ? "Имя или ID" : "Имя, MAX ID, LMS ID, ID ссылки"}" />`;
   return `<section class="audit-panel" data-audit-panel="${escapeHtml(kind)}">
-    <div class="audit-toolbar">${full ? `<label class="audit-group-control"><span>Интервал</span><select data-audit-group-minutes>${[1, 5, 15, 30].map((minutes) => `<option value="${minutes}" ${feed.groupMinutes === minutes ? "selected" : ""}>${minutes} мин</option>`).join("")}</select></label>` : `<h3>${title}</h3>`}<button class="secondary-action" type="button" data-audit-refresh="${escapeHtml(kind)}" ${feed.loading ? "disabled" : ""}><i data-lucide="refresh-cw"></i>Обновить</button></div>
-    ${kind === "actions" && globalHistoryEnabled(kind) && !compact ? `<label class="audit-school-scope"><span>Школы</span><select ${attrs("allTenants")}><option value="true" ${f.allTenants ? "selected" : ""}>Все школы</option><option value="false" ${!f.allTenants ? "selected" : ""}>Текущая школа</option></select></label>` : ""}
+    ${isMainHistory ? "" : `<div class="audit-toolbar">${full ? `<label class="audit-group-control"><span>Интервал</span><select data-audit-group-minutes>${[1, 5, 15, 30].map((minutes) => `<option value="${minutes}" ${feed.groupMinutes === minutes ? "selected" : ""}>${minutes} мин</option>`).join("")}</select></label>` : `<h3>${title}</h3>`}<button class="secondary-action" ${refreshAttrs}><i data-lucide="refresh-cw"></i>Обновить</button></div>`}
     ${!compact ? `<div class="audit-filters">
-      <label class="audit-search"><span>Поиск</span><input type="search" maxlength="120" ${attrs("q")} value="${escapeHtml(f.q)}" placeholder="Имя, MAX ID, LMS ID, ID ссылки" /></label>
+      ${isMainHistory ? `<div class="audit-search audit-history-search"><label><span>Поиск</span>${search}</label>
+        <button class="icon-button" ${refreshAttrs} title="Обновить историю" aria-label="Обновить историю"><i data-lucide="refresh-cw"></i></button></div>`
+        : `<label class="audit-search"><span>Поиск</span>${search}</label>`}
+      ${kind === "actions" && globalHistoryEnabled(kind) ? `<label class="audit-school-scope"><span>Школы</span><select ${attrs("allTenants")}><option value="true" ${f.allTenants ? "selected" : ""}>Все школы</option><option value="false" ${!f.allTenants ? "selected" : ""}>Текущая школа</option></select></label>` : ""}
       <button type="button" class="audit-filter-toggle secondary-action" data-audit-toggle="${escapeHtml(kind)}" aria-expanded="${Boolean(feed.filtersOpen)}"><i data-lucide="sliders-horizontal"></i>Фильтры</button>
       <div class="audit-filter-extra ${feed.filtersOpen ? "is-open" : ""}">
       <label><span>Результат</span><select ${attrs("outcome")}><option value="">Все результаты</option>${["attention", "success", "denied", "error", "partial", "pending"].map((value) => `<option value="${value}" ${f.outcome === value ? "selected" : ""}>${auditReadable(value)}</option>`).join("")}</select></label>
@@ -382,11 +423,9 @@ document.addEventListener("click", (event) => {
     auditFeed(kind).filtersOpen = !auditFeed(kind).filtersOpen;
     renderAuditCurrent(kind);
   }
-  if (target.dataset.auditStudent) void (async () => {
-    const tenant = target.dataset.auditTenant;
-    if (tenant && tenant !== apiContext.tenantSlug) await switchTenant(tenant);
-    await openAdminStudentProfile(target.dataset.auditStudent);
-  })();
+  if (target.dataset.auditStudent) void openAdminStudentProfile(target.dataset.auditStudent, {
+    tenant: target.dataset.auditTenant, trigger: target,
+  });
 });
 document.addEventListener("input", (event) => {
   const { auditKind: kind, auditField: field } = event.target.dataset;

@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
@@ -7,6 +7,7 @@ from typing import Any
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 
 CRM_TEMPLATE_SHEET_NAME = "Шаблон"
 CRM_LEGACY_SHEET_NAME = "Сделки"
@@ -110,6 +111,13 @@ class CrmImportError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class CrmCellError:
+    field: str
+    cell: str | None
+    message: str
+
+
+@dataclass(frozen=True)
 class CrmStudentRow:
     row_number: int
     deal_id: str | None
@@ -126,6 +134,11 @@ class CrmStudentRow:
     contact_ids: str | None
     contact_names: str | None
     birth_date: date | None = None
+    columns: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+
+    def cell_error(self, field_name: str, message: str) -> CrmCellError:
+        column = self.columns.get(field_name)
+        return CrmCellError(field_name, f"{column}{self.row_number}" if column else None, message)
 
     @property
     def needs_generated_access_code(self) -> bool:
@@ -406,15 +419,16 @@ def parse_crm_students_content(
     content: bytes,
     *,
     sheet_name: str = CRM_TEMPLATE_SHEET_NAME,
+    row_errors: dict[int, list[CrmCellError]] | None = None,
 ) -> list[CrmStudentRow]:
     if not content:
-        raise CrmImportError("CRM file is empty")
+        raise CrmImportError("Файл XLSX пуст")
     try:
         workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
     except Exception as exc:
-        raise CrmImportError("CRM file is not a readable XLSX workbook") from exc
+        raise CrmImportError("Не удалось прочитать файл. Выберите книгу XLSX.") from exc
     try:
-        return parse_crm_workbook(workbook, sheet_name=sheet_name)
+        return parse_crm_workbook(workbook, sheet_name=sheet_name, row_errors=row_errors)
     finally:
         workbook.close()
 
@@ -423,6 +437,7 @@ def parse_crm_workbook(
     workbook: Any,
     *,
     sheet_name: str,
+    row_errors: dict[int, list[CrmCellError]] | None = None,
 ) -> list[CrmStudentRow]:
     if sheet_name in workbook.sheetnames:
         sheet = workbook[sheet_name]
@@ -453,20 +468,27 @@ def parse_crm_workbook(
                     best_score = score
                     sheet = candidate
             if sheet is None or best_score < 2:
-                raise CrmImportError(f"Sheet not found: {sheet_name}")
+                raise CrmImportError(f"Не найден лист «{sheet_name}» с данными учеников")
 
     template_format = sheet.title == CRM_TEMPLATE_SHEET_NAME
     allowed_fields = CRM_TEMPLATE_FIELDS if template_format else None
 
     header_mapping: dict[int, str] | None = None
+    columns: dict[str, str] = {}
     result: list[CrmStudentRow] = []
     template_student_rows: dict[str, int] = {}
+    required_fields = CRM_TEMPLATE_REQUIRED_FIELDS if template_format else (
+        frozenset({"first_name", "city"}) if row_errors is not None else frozenset()
+    )
 
-    for row_number, values in enumerate(sheet.iter_rows(values_only=True), start=1):
+    values_only = row_errors is None
+    for row_number, cells in enumerate(sheet.iter_rows(values_only=values_only), start=1):
+        values = cells if values_only else tuple(cell.value for cell in cells)
         if header_mapping is None:
             candidate = find_header_mapping(values, allowed_fields=allowed_fields)
             if len(candidate) >= 3:
                 header_mapping = candidate
+                columns = {name: get_column_letter(index + 1) for index, name in candidate.items()}
                 if template_format:
                     mapped_fields = frozenset(candidate.values())
                     missing_fields = CRM_TEMPLATE_REQUIRED_FIELDS - mapped_fields
@@ -495,63 +517,96 @@ def parse_crm_workbook(
         deal_id = row.get("deal_id")
         contact_ids = row.get("contact_ids")
 
-        if not any([first_name, last_name, group_name, deal_id, contact_ids]):
+        if not any(row.values()):
             continue
 
+        issues: dict[str, str] = {}
+        if row_errors is not None:
+            issues.update(_crm_typed_cell_errors(cells, header_mapping, raw_row, row))
+        birth_date = None
         try:
             birth_date = parse_birth_date(raw_row.get("birth_date"))
         except ValueError as exc:
-            raise CrmImportError(
-                f"Строка {row_number}: дата рождения должна быть в формате ДД.ММ.ГГГГ"
-            ) from exc
+            message = "Дата рождения не может быть в будущем" if str(exc).endswith("future") else (
+                "Укажите дату в формате ДД.ММ.ГГГГ"
+            )
+            issues.setdefault("birth_date", message)
 
-        if template_format:
-            missing_fields = [
-                field
-                for field in CRM_TEMPLATE_HEADER_BY_FIELD
-                if field in CRM_TEMPLATE_REQUIRED_FIELDS and not row.get(field)
-            ]
-            if missing_fields:
-                missing_headers = [
-                    CRM_TEMPLATE_HEADER_BY_FIELD[field] for field in missing_fields
-                ]
-                raise CrmImportError(
-                    f"Строка {row_number}: заполните обязательные поля: "
-                    + ", ".join(missing_headers)
-                )
+        for field_name in CRM_TEMPLATE_HEADER_BY_FIELD:
+            if field_name in required_fields and not row.get(field_name):
+                issues.setdefault(field_name, "Заполните обязательную ячейку")
 
+        if template_format and "lms_student_id" not in issues:
             normalized_student_id = "".join(
                 (row["lms_student_id"] or "").upper().split()
             )
             previous_row = template_student_rows.get(normalized_student_id)
             if previous_row is not None:
-                raise CrmImportError(
-                    f"Строки {previous_row} и {row_number}: повторяется ID ученика "
-                    f"«{row['lms_student_id']}»"
+                issues["lms_student_id"] = (
+                    f"Повторяется ID ученика из ячейки {columns['lms_student_id']}{previous_row}"
                 )
-            template_student_rows[normalized_student_id] = row_number
+            else:
+                template_student_rows[normalized_student_id] = row_number
 
-        result.append(
-            CrmStudentRow(
-                row_number=row_number,
-                deal_id=deal_id,
-                uuid=row.get("uuid"),
-                lms_student_id=row.get("lms_student_id"),
-                first_name=first_name,
-                last_name=last_name,
-                group_name=group_name,
-                course_name=row.get("course_name"),
-                venue_name=row.get("venue_name"),
-                teacher_name=row.get("teacher_name"),
-                city=row.get("city"),
-                status_name=row.get("status_name"),
-                contact_ids=contact_ids,
-                contact_names=row.get("contact_names"),
-                birth_date=birth_date,
-            )
+        student = CrmStudentRow(
+            row_number=row_number,
+            deal_id=deal_id,
+            uuid=row.get("uuid"),
+            lms_student_id=row.get("lms_student_id"),
+            first_name=first_name,
+            last_name=last_name,
+            group_name=group_name,
+            course_name=row.get("course_name"),
+            venue_name=row.get("venue_name"),
+            teacher_name=row.get("teacher_name"),
+            city=row.get("city"),
+            status_name=row.get("status_name"),
+            contact_ids=contact_ids,
+            contact_names=row.get("contact_names"),
+            birth_date=birth_date,
+            columns=columns,
         )
+        if issues:
+            errors = [student.cell_error(name, message) for name, message in issues.items()]
+            if row_errors is None:
+                first = errors[0]
+                message = first.message[0].lower() + first.message[1:]
+                label = CRM_TEMPLATE_HEADER_BY_FIELD.get(first.field, first.field)
+                raise CrmImportError(f"{first.cell or row_number} ({label}): {message}")
+            row_errors[row_number] = errors
+        result.append(student)
 
     if header_mapping is None:
-        raise CrmImportError("CRM header row was not found")
+        raise CrmImportError("Не найдена строка с названиями колонок")
 
     return result
+
+
+def _crm_typed_cell_errors(
+    cells: tuple[Any, ...], mapping: dict[int, str], raw_row: dict[str, Any],
+    row: dict[str, str | None],
+) -> dict[str, str]:
+    identifiers = {"deal_id", "lms_student_id", "contact_ids"}
+    limits = {
+        "deal_id": 120, "lms_student_id": 120, "first_name": 120, "last_name": 120,
+        "group_name": 160, "course_name": 160, "venue_name": 160, "teacher_name": 160,
+        "uuid": 180,
+    }
+    issues = {}
+    for index, name in mapping.items():
+        value = raw_row[name]
+        if value is None or value == "":
+            continue
+        if index < len(cells) and cells[index].data_type == "e":
+            issues[name] = f"Ошибка Excel: {value}"
+        elif name == "birth_date":
+            continue
+        elif name in identifiers and type(value) is not str and (
+            type(value) not in (int, float) or (type(value) is float and not value.is_integer())
+        ):
+            issues[name] = "Ожидается текстовый ID или целое число"
+        elif name not in identifiers and not isinstance(value, str):
+            issues[name] = "Ожидается текст"
+        elif name in limits and len(row[name] or "") > limits[name]:
+            issues[name] = f"Не больше {limits[name]} символов"
+    return issues

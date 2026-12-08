@@ -2,6 +2,7 @@
 
 import pytest
 
+from app.services.arcade import GAMES
 from tests.test_arcade_server import arcade as arcade
 from tests.test_arcade_server import browser as browser
 
@@ -10,15 +11,12 @@ from tests.test_arcade_server import browser as browser
 def test_lobby_has_readable_labels_large_controls_and_no_sideways_scroll(arcade, width):
     page, store = arcade
     page.set_viewport_size(dict(width=width, height=1000))
-    assert page.locator(".game-card").count() == 16
-    assert page.locator(".arcade-new, .game-card-body>small, .games-wordmark").count() == 0
+    assert page.locator(".game-card").count() == len(GAMES)
+    assert page.locator(".arcade-new, .game-card-body>small, .games-wordmark, .game-card-bottom, .game-reward").count() == 0
     for selector, minimum in (
         (".games-tabs button", 16),
         (".games-filters button", 16),
         (".game-card h3", 22),
-        (".game-card-bottom", 16),
-        (".game-card-leader", 16),
-        (".game-reward", 16),
         (".arcade-next-level", 16),
         (".arcade-passport-label", 16),
         ("#gamesPlayer", 16),

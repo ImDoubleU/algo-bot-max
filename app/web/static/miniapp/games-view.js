@@ -561,7 +561,7 @@
                         if (w.matched.includes(i) || w.opened.includes(i) || peek) S.buttonCanvas(b, S.memory[w.cards[i]], {...options, spriteSize:94, spriteResolution:2});
                     });
                 }
-                $(".memory-top span", stage).textContent = `${w.cards.length/2} пар`;
+                $(".memory-top span", stage).textContent = `Всего пар: ${w.cards.length / 2}`;
                 $(".memory-top b", stage).textContent = `${w.moves} ходов`;
                 if (wasBetween !== w.between) {
                     wasBetween = w.between;

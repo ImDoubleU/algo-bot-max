@@ -6,6 +6,13 @@ function renderStudents() {
     return;
   }
 
+  if (state.role === "parent") {
+    list.innerHTML = roleStudents.map((student) =>
+      `<div class="student-row"><strong>${escapeHtml(student.name)}</strong></div>`,
+    ).join("");
+    return;
+  }
+
   const visibleStudents = studentsForGroup();
   if (visibleStudents.length === 0) {
     list.innerHTML = '<div class="empty-state">В этой группе пока нет учеников</div>';
@@ -35,8 +42,7 @@ function renderStudents() {
                     }
                   </div>
                   <span class="student-balance-badge">
-                    <small>Остаток на счете</small>
-                    <strong>${student.balance} AC</strong>
+                    <strong>${Number(student.balance).toLocaleString("ru-RU")} AC</strong>
                   </span>
                 </div>
               `;
@@ -64,7 +70,7 @@ function renderParentInvitations() {
       "Покажите ребенку его QR-код. Он привяжет только выбранный профиль.";
   }
 
-  const linkedStudents = parentStudents();
+  const linkedStudents = parentStudents().filter((student) => student.id === state.activeStudentId);
   if (state.studentInvitationsLoading) {
     list.innerHTML = '<div class="empty-state">Создаем персональные QR-коды...</div>';
     return;
@@ -94,15 +100,18 @@ function renderParentInvitations() {
           </article>
         `;
       }
+      const showQrOnLoad = invitation.data.student_connected === false && !window.matchMedia("(max-width: 640px)").matches;
       return `
-        <details class="parent-invite-card" ${student.id === state.activeStudentId ? "open" : ""}>
+        <details class="parent-invite-card" ${showQrOnLoad ? "open" : ""}>
           <summary>
             <span class="parent-invite-initial">${escapeHtml(student.name.slice(0, 1))}</span>
             <span class="parent-invite-copy">
               <strong>${escapeHtml(student.name)}</strong>
               <span>${escapeHtml(student.group)}</span>
             </span>
-            <span class="link-status is-active"><i data-lucide="link"></i> Доступ активен</span>
+            <span class="link-status ${invitation.data.student_connected === true ? "is-active" : "is-pending"}">
+              <i data-lucide="qr-code"></i>${invitation.data.student_connected === true ? "Ученик подключён" : "Показать QR"}
+            </span>
             <i class="parent-invite-chevron" data-lucide="chevron-down"></i>
           </summary>
           <div class="parent-invite-details">
@@ -337,7 +346,7 @@ function renderDashboardOrders() {
     ? roleOrders.filter((order) =>
         ["delivered_to_venue", "transferred_to_teacher"].includes(order.rawStatus),
       )
-    : roleOrders
+    : state.role === "parent" ? roleOrders.filter((order) => order.studentId === state.activeStudentId) : roleOrders
   ).slice(0, 4);
   if (visible.length === 0) {
     list.innerHTML = '<div class="empty-state compact-empty">Заказов пока нет</div>';
@@ -646,7 +655,6 @@ function renderCart() {
       <div class="empty-state cart-empty-state">
         <i data-lucide="shopping-bag"></i>
         <strong>Корзина пока пустая</strong>
-        <span>Добавьте награду из магазина.</span>
         <button class="primary-action" type="button" data-view-jump="store">Перейти в магазин</button>
       </div>
       ${
@@ -683,7 +691,7 @@ function renderCart() {
               <div>
                 <span>${escapeHtml(normalizeProductCategoryName(product.category))}</span>
                 <strong>${escapeHtml(product.name)}</strong>
-                <small class="cart-mobile-price">${product.price} AC за шт.</small>
+                ${item.quantity > 1 ? `<span class="cart-mobile-price">${product.price} AC / шт.</span>` : ""}
               </div>
             </div>
             <div class="cart-unit-price">
@@ -694,7 +702,7 @@ function renderCart() {
               <span>Количество</span>
               <div class="quantity-stepper">
                 <button type="button" data-cart-step="-1" data-cart-key="${escapeHtml(key)}" aria-label="Уменьшить количество"><i data-lucide="minus"></i></button>
-                <input type="number" min="1" max="${maxQuantity}" value="${item.quantity}" data-cart-quantity="${escapeHtml(key)}" aria-label="Количество ${escapeHtml(product.name)}" />
+                <input type="number" inputmode="numeric" min="1" max="${maxQuantity}" value="${item.quantity}" data-cart-quantity="${escapeHtml(key)}" aria-label="Количество ${escapeHtml(product.name)}" />
                 <button type="button" data-cart-step="1" data-cart-key="${escapeHtml(key)}" aria-label="Увеличить количество" ${item.quantity >= maxQuantity ? "disabled" : ""}><i data-lucide="plus"></i></button>
               </div>
             </div>
@@ -736,13 +744,14 @@ function renderCart() {
   });
   qs("#cartTotal").textContent = total;
   qs("#cartSummary").hidden = state.cart.size === 0;
+  qs("#cartView").classList.toggle("has-cart-summary", state.cart.size > 0);
   qs("#cartStudentName").textContent = student?.name || "Ученик не выбран";
   qs("#cartBalance").textContent = balance;
   qs("#cartAffordabilityLabel").textContent = remaining >= 0 ? "После покупки" : "Не хватает";
   qs("#cartAffordabilityValue").textContent = Math.abs(remaining);
   qs("#cartAffordability").classList.toggle("is-danger", remaining < 0);
   qs("#placeOrderButton").disabled = !canCheckout;
-  qs("#placeOrderButton").textContent = canCheckout
+  qs("#cartCheckoutLabel").textContent = canCheckout
     ? `Оформить за ${total} AC`
     : remaining < 0
     ? `Не хватает ${Math.abs(remaining)} AC`
@@ -1175,6 +1184,7 @@ function fulfillmentStageForOrderFilter(filter = state.orderStatusFilter) {
 }
 
 function orderMatchesNamedFilter(order, filter) {
+  if (filter === "to_issue") return canIssueOrder(order) || canTransferOrder(order);
   if (filter === "electronic") {
     return orderIsDigital(order) && ["created", "problem"].includes(order.rawStatus);
   }
@@ -1275,7 +1285,7 @@ function orderActionDescriptors(order) {
   } else if (canAssignOrderWarehouses(order)) {
     descriptors.push({ action: "open", label: "Назначить склад", icon: "warehouse" });
   } else if (canMarkOrderDelivered(order)) {
-    descriptors.push({ action: "deliver", label: "Доставлено на площадку", icon: "map-pin-check" });
+    descriptors.push({ action: "deliver", label: "Отметить доставку", icon: "map-pin-check" });
   } else if (canTransferOrder(order)) {
     descriptors.push({ action: "transfer", label: "Принять заказ", icon: "package-check" });
   } else if (canIssueOrder(order)) {
@@ -1405,6 +1415,7 @@ function renderOrderStatusTabs() {
       ]
     : [
         ["all", "Все"],
+        ...(isTeacherOrderView() ? [["to_issue", "К выдаче"]] : []),
         ["electronic", "Электронные"],
         ["reserved", "Зарезервированы"],
         ["awaiting_delivery", "Ожидают доставки"],
@@ -2071,6 +2082,10 @@ function renderOrders() {
     Boolean(fulfillmentSummary && !fulfillmentSummary.hidden),
   );
   const ordersTable = qs("#ordersTable");
+  if (ordersTable && fulfillmentSummary) {
+    if (isTeacherOrderView()) ordersTable.after(fulfillmentSummary);
+    else qs("#orderStatusTabs")?.after(fulfillmentSummary);
+  }
   const managerWorkflowStage = fulfillmentStageForOrderFilter();
   const otherCityOrders = managerWorkflowStage ? filteredOrders().filter(orderIsFromOtherTenant) : [];
   if (ordersTable) ordersTable.hidden = Boolean(managerWorkflowStage && !otherCityOrders.length);
@@ -2093,7 +2108,7 @@ function renderOrders() {
   );
   if (visibleOrders.length === 0) {
     ordersTable.innerHTML = pendingIds.size ? "" :
-      '<div class="empty-state">Заказов по выбранному фильтру не найдено</div>';
+      `<div class="empty-state">${state.orderStatusFilter === "to_issue" ? "Заказов к выдаче пока нет" : "Заказов по выбранному фильтру не найдено"}</div>`;
     return;
   }
 
@@ -2134,19 +2149,10 @@ function renderOrders() {
             ${canViewStudentProfiles() && !orderIsFromOtherTenant(order)
               ? `<button class="student-name-link order-card-student" type="button" data-open-student-profile="${escapeHtml(order.studentId)}">${escapeHtml(order.student)}</button>`
               : `<strong class="order-card-student">${escapeHtml(order.student)}</strong>`}
-            <div class="order-card-items">${escapeHtml(isTeacherOrderView() ? fulfillmentOrderProductsLabel(order) : order.item)}</div>
+            <div class="order-card-items">${escapeHtml(fulfillmentOrderProductsLabel(order))}</div>
             <div class="order-card-meta">
               ${order.schoolName ? `<span>${escapeHtml(order.schoolName)}</span>` : ""}
-              ${
-                !isTeacherOrderView() && ["teacher", "admin"].includes(state.role)
-                  ? `<span>${
-                      orderIsDigital(order) ? "Электронный товар" : orderHasAssignedWarehouses(order)
-                        ? `Склад назначен`
-                        : `Ожидает назначения склада`
-                    }</span>`
-                  : ""
-              }
-              ${total ? `<span>Сумма: ${total} AC</span>` : ""}
+              ${total ? `<strong class="order-card-total">${total} AC</strong>` : ""}
               ${order.rawStatus === "issued_to_student" && date
                 ? `<span>Выдан: ${escapeHtml(date)}</span>`
                 : age ? `<span>${escapeHtml(age)}</span>` : date ? `<span>${escapeHtml(date)}</span>` : ""}
@@ -2157,6 +2163,19 @@ function renderOrders() {
       `;
     })
     .join("");
+}
+
+const WALLET_OPERATION_TYPES = {
+  accrual: "Начисления", purchase: "Покупки", refund: "Возвраты",
+  bank: "Вклады и проценты", undo: "Отмена начислений", collection: "Сборы",
+};
+
+function walletOperationType(row) {
+  const category = row[4] || "accrual";
+  const amount = ledgerAmountValue(row[2]);
+  if (category === "purchase") return amount > 0 ? "refund" : "purchase";
+  if (category === "accrual" && amount < 0) return "undo";
+  return category;
 }
 
 function renderLedger() {
@@ -2172,31 +2191,40 @@ function renderLedger() {
 
   const student = selectedStudent();
   const sourceLedger = typeof pizzaMergedLedger === "function" ? pizzaMergedLedger(ledger) : ledger;
-  const visibleLedger = sourceLedger.filter(
+  const studentLedger = sourceLedger.filter(
     ([, , , studentId]) => !studentId || !student || studentId === student.id,
   );
-  const amounts = visibleLedger.map(([, , amount]) => ledgerAmountValue(amount));
-  const credited = amounts.filter((amount) => amount > 0).reduce((total, amount) => total + amount, 0);
-  const spent = Math.abs(
-    amounts.filter((amount) => amount < 0).reduce((total, amount) => total + amount, 0),
-  );
+  const totals = new Map();
+  for (const row of studentLedger) {
+    const type = walletOperationType(row);
+    totals.set(type, (totals.get(type) || 0) + ledgerAmountValue(row[2]));
+  }
+  const filter = qs("#walletTypeFilter");
+  const previous = filter?.value;
+  if (filter) {
+    filter.innerHTML = '<option value="">Все операции</option>' +
+      Object.entries(WALLET_OPERATION_TYPES).filter(([type]) => totals.has(type))
+        .map(([type, label]) => `<option value="${type}">${label}</option>`).join("");
+    filter.value = totals.has(previous) ? previous : "";
+    filter.closest("label").hidden = totals.size < 2;
+  }
+  const visibleLedger = filter?.value
+    ? studentLedger.filter((row) => walletOperationType(row) === filter.value)
+    : studentLedger;
   qs("#walletSummary").innerHTML = `
     <div class="wallet-stat wallet-stat-balance">
       <span>Доступно</span>
       <strong>${state.balance} AC</strong>
     </div>
-    <div class="wallet-stat wallet-stat-credit">
-      <span>Начислено</span>
-      <strong>+${credited} AC</strong>
-    </div>
-    <div class="wallet-stat wallet-stat-debit">
-      <span>Потрачено</span>
-      <strong>${spent > 0 ? `-${spent}` : "0"} AC</strong>
-    </div>
-    <div class="wallet-stat">
-      <span>Операций</span>
-      <strong>${visibleLedger.length}</strong>
-    </div>
+    ${Object.entries(WALLET_OPERATION_TYPES).filter(([type]) =>
+      ["accrual", "purchase"].includes(type) || totals.has(type),
+    ).map(([type, label]) => {
+      const amount = totals.get(type) || 0;
+      const title = type === "bank" ? "Вклады и проценты · итог" : label;
+      return `<div class="wallet-stat ${amount < 0 ? "wallet-stat-debit" : "wallet-stat-credit"}">
+        <span>${title}</span><strong>${amount > 0 ? "+" : ""}${amount} AC</strong>
+      </div>`;
+    }).join("")}
   `;
 
   qs("#walletTitle").textContent = student ? `История: ${student.name}` : "История операций";
@@ -2208,15 +2236,20 @@ function renderLedger() {
 
   qs("#ledgerList").innerHTML = visibleLedger
     .map(
-      ([date, reason, amount]) => {
+      (row) => {
+        const [date, reason, amount, studentId, , , , orderId] = row;
         const value = ledgerAmountValue(amount);
         const tone = value < 0 ? "debit" : "credit";
+        const order = orderId && ordersForCurrentRole().find((item) =>
+          item.backendId === orderId && item.studentId === studentId,
+        );
         return `
         <article class="ledger-entry ${tone}">
           <div class="ledger-entry-mark" aria-hidden="true">${value < 0 ? "−" : "+"}</div>
           <div class="ledger-entry-content">
             <strong>${escapeHtml(reason)}</strong>
-            <span>${escapeHtml(date)}</span>
+            <span>${escapeHtml(date)} · ${WALLET_OPERATION_TYPES[walletOperationType(row)] || "Операция"}</span>
+            ${order ? `<button type="button" class="text-action wallet-order-link" data-open-order="${escapeHtml(orderId)}">Заказ №${escapeHtml(order.id)}</button>` : ""}
           </div>
           <strong class="ledger-entry-amount">${escapeHtml(amount)}</strong>
         </article>
@@ -2422,6 +2455,7 @@ function renderAccrual() {
   const studentList = qs("#accrualStudentList");
   const nameFilter = qs("#accrualNameFilter");
   if (!groupSelect || !studentList || !nameFilter) return;
+  renderRecentAccrual();
   const rulesButton = qs("#openAccrualRulesButton");
   if (rulesButton) {
     rulesButton.hidden = !["superadmin", "partner_director", "admin"].includes(
@@ -2434,7 +2468,7 @@ function renderAccrual() {
     state.accrualGroup = "";
   }
   groupSelect.innerHTML = [
-    '<option value="">Сначала выберите группу</option>',
+    '<option value="">Выберите группу</option>',
     '<option value="all">Все группы</option>',
     ...groups.map((group) => `<option value="${escapeHtml(group)}">${escapeHtml(group)}</option>`),
   ].join("");
@@ -2472,39 +2506,22 @@ function renderAccrual() {
   const clearSearchButton = qs("#clearAccrualSearch");
   if (clearSearchButton) clearSearchButton.hidden = !state.accrualNameFilter;
   const selectedCount = state.selectedAccrualStudents.size;
+  qs(".accrual-page").classList.toggle("has-selection", selectedCount > 0);
+  qs(".accrual-list-toolbar").hidden = !visibleStudents.length && !selectedCount;
+  qs('[data-accrual-select="visible"]').hidden = !visibleStudents.length;
+  qs('[data-accrual-select="none"]').hidden = !selectedCount;
   const selectedCountLabel = qs("#accrualSelectedCount");
   if (selectedCountLabel) {
-    selectedCountLabel.textContent = selectedCount ? `Выбрано: ${selectedCount}` : "Никто не выбран";
+    selectedCountLabel.textContent = selectedCount ? `Выбрано: ${selectedCount}` : "";
   }
   const canSubmitAccrual = selectedCount > 0 && Boolean(effectiveReason) && selectedGroupAmount > 0;
-  qsa("[data-selected-accrual]").forEach((selectedButton) => {
-    selectedButton.disabled = state.accrualSaving || !canSubmitAccrual;
-    selectedButton.textContent = state.accrualSaving
-      ? "Начисление..."
-      : selectedButton.closest("#accrualStickyAction")
-        ? `Начислить ${selectedCount}`
-        : `Начислить выбранным (${selectedCount})`;
-  });
-  const stickyAction = qs("#accrualStickyAction");
-  if (stickyAction) stickyAction.hidden = selectedCount === 0;
-  const stickyCount = qs("#accrualStickyCount");
-  if (stickyCount) stickyCount.textContent = `Выбрано: ${selectedCount}`;
-  const stickyDetails = qs("#accrualStickyDetails");
-  if (stickyDetails) {
-    stickyDetails.textContent = effectiveReason && selectedGroupAmount
-      ? `${effectiveReason} · +${selectedGroupAmount} AC каждому`
-      : "Выберите причину и сумму";
-  }
-  const bulkHint = qs(".accrual-bulk p");
-  if (bulkHint) {
-    bulkHint.textContent = selectedCount
-      ? `Выбрано учеников: ${selectedCount}`
-      : "Отметьте учеников в списке ниже.";
-  }
+  const selectedButton = qs("[data-selected-accrual]");
+  selectedButton.disabled = state.accrualSaving || !canSubmitAccrual;
+  selectedButton.textContent = state.accrualSaving ? "Начисляем…"
+    : selectedCount ? `Начислить (${selectedCount})` : "Начислить";
 
   if (!state.accrualGroup) {
-    studentList.innerHTML = '<div class="empty-state compact-empty"><i data-lucide="users"></i><strong>Выберите группу</strong><span>После выбора появится список учеников.</span></div>';
-    refreshIcons();
+    studentList.innerHTML = "";
     return;
   }
   if (visibleStudents.length === 0) {
@@ -2515,17 +2532,24 @@ function renderAccrual() {
   studentList.innerHTML = visibleStudents
     .map((student) => {
       const checked = state.selectedAccrualStudents.has(student.id);
+      const studentId = escapeHtml(student.id);
+      const studentName = escapeHtml(student.name);
       return `
-        <label class="accrual-card accrual-select-card ${checked ? "is-selected" : ""}">
+        <div class="accrual-card accrual-select-card ${checked ? "is-selected" : ""}">
           <input
             type="checkbox"
-            data-accrual-student-check="${escapeHtml(student.id)}"
+            id="accrual-select-${studentId}"
+            data-accrual-student-check="${studentId}"
+            aria-label="Выбрать ${studentName}"
             ${checked ? "checked" : ""}
           />
+          <label class="accrual-card-hit-area" for="accrual-select-${studentId}" aria-hidden="true"></label>
           <span class="accrual-student-head">
             <span class="accrual-student-mark">${escapeHtml(student.name.slice(0, 1))}</span>
-              <span class="accrual-student-copy">
-              <strong>${escapeHtml(student.name)}</strong>
+            <span class="accrual-student-copy">
+              ${canViewStudentProfiles()
+                ? `<button class="student-name-link" type="button" data-open-student-profile="${studentId}">${studentName}</button>`
+                : `<strong>${studentName}</strong>`}
               <span class="accrual-student-meta">
                 ${state.accrualGroup === "all" ? `<span>${escapeHtml(studentGroupName(student))}</span>` : ""}
                 ${state.role === "teacher" ? "" : `<span>${escapeHtml(student.teacher)}</span>`}
@@ -2535,7 +2559,7 @@ function renderAccrual() {
               <span class="soft-badge">${student.balance} AC</span>
             </span>
           </span>
-        </label>
+        </div>
       `;
     })
     .join("");
@@ -2622,6 +2646,7 @@ function closeAccrualRulesDialog() {
 
 async function saveAccrualRules() {
   if (state.accrualRulesSaving) return;
+  const tenantSlug = apiContext.tenantSlug;
   const rules = readAccrualRulesEditor();
   const manualRules = rules.filter((rule) => !isBirthdayAccrualRule(rule));
   if (!manualRules.length) {
@@ -2646,7 +2671,7 @@ async function saveAccrualRules() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         max_user_id: Number(apiContext.maxUserId),
-        tenant_slug: apiContext.tenantSlug || undefined,
+        tenant_slug: tenantSlug || undefined,
         rules: rules.map((rule) => ({
           reason: rule.reason,
           amount: rule.amount,
@@ -2657,6 +2682,7 @@ async function saveAccrualRules() {
     });
     if (!response.ok) throw new Error(await parseApiError(response));
     const result = await response.json();
+    if (tenantSlug !== apiContext.tenantSlug) return;
     state.accrualRules = normalizeAccrualRulesDraft(result.map((rule) => ({
       id: rule.id ? String(rule.id) : "",
       reason: rule.reason,
@@ -2665,6 +2691,7 @@ async function saveAccrualRules() {
       systemKey: rule.system_key || "",
     })));
     closeAccrualRulesDialog();
+    renderCityAccrualSettings();
     renderAccrual();
     showNotice("Причины начислений сохранены");
   } catch (error) {

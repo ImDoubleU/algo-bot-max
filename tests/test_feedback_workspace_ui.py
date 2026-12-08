@@ -100,7 +100,7 @@ def feedback_page(feedback_browser):
 
 def open_feedback_schedule(page):
     if not page.locator(".feedback-schedule-settings").evaluate("e => e.open"):
-        page.locator(".feedback-schedule-settings > summary").click()
+        page.locator(":is(.feedback-schedule-settings > summary, [data-feedback-schedule-toggle]):visible").click()
 
 
 def test_production_feedback_is_exclusive_to_superadmin(feedback_page):
@@ -873,6 +873,7 @@ def test_feedback_scroll_position_survives_reopening(feedback_page):
     row_id = page.evaluate("feedbackSchedule(feedbackState.group).rows[8].id")
     page.locator("#feedbackActiveLesson").select_option(row_id)
     page.wait_for_function("feedbackState.lesson===9")
+    page.locator(".feedback-generate").click()
     page.locator("#feedbackText").fill("Длинный текст\n" * 150)
     page.evaluate("""() => {
       const text=document.querySelector('#feedbackText');
@@ -881,13 +882,10 @@ def test_feedback_scroll_position_survives_reopening(feedback_page):
       window.scrollTo(0,400);
       window.dispatchEvent(new Event('pagehide'));
     }""")
-    expected_weeks_scroll = page.locator(".feedback-weeks").evaluate("e=>e.scrollLeft")
+    expected_page_scroll = page.evaluate("window.scrollY")
     page.reload(wait_until="networkidle")
     page.wait_for_function("!feedbackState.restoringUi")
-    assert abs(page.evaluate("window.scrollY") - 400) < 3
-    assert (
-        abs(page.locator(".feedback-weeks").evaluate("e=>e.scrollLeft") - expected_weeks_scroll) < 3
-    )
+    assert abs(page.evaluate("window.scrollY") - expected_page_scroll) < 3
     assert abs(page.locator("#feedbackText").evaluate("e=>e.scrollTop") - 160) < 3
     assert page.locator("#feedbackText").evaluate("e=>[e.selectionStart,e.selectionEnd]") == [
         20,
@@ -1017,16 +1015,23 @@ def test_mobile_feedback_schedule_and_custom_lesson_are_usable(feedback_page, wi
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
 
 
-def test_mobile_group_strip_keeps_its_position_when_workspace_redraws(feedback_page):
+def test_mobile_feedback_result_replaces_compose_and_allows_switching_groups(feedback_page):
     page = feedback_page
     page.set_viewport_size({"width": 390, "height": 844})
-    result = page.evaluate("""async () => {
-      const strip=document.querySelector('.feedback-group-grid');
-      strip.scrollLeft=120;
-      feedbackCaptureUi();
-      const before=strip.scrollLeft;
-      await renderFeedback();
-      return {before,after:document.querySelector('.feedback-group-grid').scrollLeft};
-    }""")
-    assert result["before"] > 0
-    assert abs(result["after"] - result["before"]) < 2
+    group = page.locator("#feedbackGroupSelect")
+    assert group.is_visible()
+    assert not page.locator(".feedback-group-grid").is_visible()
+    group.select_option(index=0)
+    assert not page.locator(".feedback-output-card").is_visible()
+    page.locator(".feedback-generate").click()
+    assert not page.locator(".feedback-compose-card").is_visible()
+    assert page.locator("#feedbackText").is_visible()
+    assert page.locator("[data-feedback-copy]").is_enabled()
+    page.locator("[data-feedback-new]").click()
+    assert page.locator(".feedback-compose-card").is_visible()
+    page.locator(".feedback-generate").click()
+    next_group = page.get_by_role("button", name="Следующая группа")
+    next_name = next_group.get_attribute("data-feedback-group")
+    next_group.click()
+    assert group.input_value() == next_name
+    assert not page.locator(".feedback-output-card").is_visible()

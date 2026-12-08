@@ -44,13 +44,16 @@ def open_app_button(text: str, web_app: str) -> dict[str, str]:
     }
 
 
-def miniapp_button(text: str, url: str) -> dict[str, str]:
+def miniapp_button(text: str, url: str, *, payload: str | None = None) -> dict[str, str]:
     configured_username = os.getenv("MAX_BOT_USERNAME", "").strip()
     if not configured_username:
         configured_username = (get_settings().max_bot_username or "").strip()
     bot_username = configured_username.removeprefix("@")
     if bot_username:
-        return open_app_button(text, bot_username)
+        button = open_app_button(text, bot_username)
+        if payload:
+            button["payload"] = payload
+        return button
     return link_button(text, url)
 
 

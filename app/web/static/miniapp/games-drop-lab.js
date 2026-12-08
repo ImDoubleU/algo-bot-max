@@ -32,12 +32,13 @@
   function centre(b) {
     b.x=0;b.y=0;b.bound=0;
     for(const p of b.nodes){b.x+=p.x/N;b.y+=p.y/N;}
-    let dot=0,cross=0;
+    let dot=0,cross=0,boundSquared=0;
     for(let i=0;i<N;i++){
       const p=b.nodes[i],x=p.x-b.x,y=p.y-b.y;
       dot+=x*rest[i].x+y*rest[i].y;cross+=y*rest[i].x-x*rest[i].y;
-      b.bound=Math.max(b.bound,Math.hypot(x,y));
+      boundSquared=Math.max(boundSquared,x*x+y*y);
     }
+    b.bound=Math.sqrt(boundSquared);
     b.angle=Math.atan2(cross,dot);
   }
   function material(b) {
@@ -130,8 +131,9 @@
         const a=w.balls[i],b=w.balls[j],dx=b.x-a.x,dy=b.y-a.y,
           reach=a.bound+b.bound+.4;
         if(Math.abs(dx)>reach||Math.abs(dy)>reach||pass>0&&a.sleep&&b.sleep)continue;
+        const distanceSquared=dx*dx+dy*dy;
+        if(distanceSquared>reach*reach)continue;
         const d=Math.hypot(dx,dy);
-        if(d>reach)continue;
         const nx=d>.001?dx/d:((a.id+b.id)%2?1:-1),ny=d>.001?dy/d:0,
           overlap=support(a,nx,ny)+support(b,-nx,-ny)-d;
         if(overlap<-.2)continue;

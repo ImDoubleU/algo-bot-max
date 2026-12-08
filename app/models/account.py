@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, SmallInteger, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, uuid_pk
@@ -19,6 +19,7 @@ class MaxAccount(TimestampMixin, Base):
     staff_first_name: Mapped[str | None] = mapped_column(String(80))
     staff_last_name: Mapped[str | None] = mapped_column(String(80))
     staff_profile_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    staff_intro_level: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
 
     staff_assignments = relationship("StaffRoleAssignment", back_populates="account")
     student_links = relationship("StudentAccessLink", back_populates="account")

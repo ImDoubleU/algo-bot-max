@@ -1,8 +1,10 @@
 from app.core.config import Settings
 
 
-def test_settings_defaults_are_local_safe() -> None:
-    settings = Settings()
+def test_settings_defaults_are_local_safe(monkeypatch) -> None:
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("MAX_API_BASE", raising=False)
+    settings = Settings(_env_file=None)
 
     assert settings.app_env == "local"
     assert settings.api_v1_prefix == "/api/v1"

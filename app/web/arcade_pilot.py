@@ -10,7 +10,7 @@ def inject_pilot(source: str, max_ids: list[int]) -> str:
     source = source.replace(
         '<script src="/miniapp/static/app-shell.js',
         f'<script type="application/json" id="arcadePilotConfig">{config}</script>'
-        '<script src="/miniapp/static/app-arcade-pilot.js?v=7"></script>'
+        '<script src="/miniapp/static/app-arcade-pilot.js?v=8"></script>'
         '<script src="/miniapp/static/app-shell.js',
         1,
     )

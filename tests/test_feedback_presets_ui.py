@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from tests.test_feedback_workspace_ui import feedback_browser as _feedback_browser
 from tests.test_feedback_workspace_ui import feedback_page as _feedback_page
@@ -64,7 +64,7 @@ def test_custom_individual_group_and_mobile_picker_survive_reload(feedback_page)
     page = feedback_page
     page.set_viewport_size({"width": 390, "height": 844})
     page.clock.install(time=datetime.fromisoformat("2026-10-18T12:00:00+03:00"))
-    page.locator("[data-feedback-add-group]").click()
+    page.locator("[data-feedback-add-group]:visible").click()
     form = page.locator("#feedbackGroupForm")
     form.locator('[name="name"]').fill("Индивидуально: Маша, сб 11:00")
     form.locator('[name="course"]').select_option(page.evaluate("feedbackState.course"))
@@ -79,6 +79,7 @@ def test_custom_individual_group_and_mobile_picker_survive_reload(feedback_page)
     assert page.locator("#feedbackActiveLesson").is_visible()
     assert page.locator(".feedback-weeks").is_hidden()
     assert page.locator(".feedback-student-chips label").count() == 2
+    page.locator(".feedback-generate").click()
     page.locator("#feedbackText").fill("Свой текст для Маши")
     row_id = page.evaluate("feedbackState.rowId")
     next_row = page.evaluate("feedbackSchedule(feedbackState.group).rows[3].id")
@@ -115,8 +116,10 @@ def test_schedule_save_preserves_edited_message_on_same_lesson(feedback_page):
     page = feedback_page
     page.locator("#feedbackText").fill("Отредактированная ОС")
     page.locator(".feedback-schedule-settings > summary").click()
-    page.locator('[data-feedback-schedule-row] [name="date"]').nth(3).fill("2027-01-01")
-    # Changing a later date to an invalid order must be rejected without losing the message.
+    dates = page.locator('[data-feedback-schedule-row] [name="date"]')
+    earlier = date.fromisoformat(dates.nth(2).input_value()) - timedelta(days=1)
+    dates.nth(3).fill(earlier.isoformat())
+    # Moving a lesson before the preceding one must be rejected without losing the message.
     page.locator('#feedbackScheduleForm [type="submit"]').click()
     assert page.evaluate("feedbackState.editorDirty")
     assert page.locator("#feedbackText").input_value() == "Отредактированная ОС"

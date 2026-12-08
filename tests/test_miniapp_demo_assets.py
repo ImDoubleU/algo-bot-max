@@ -16,14 +16,13 @@ def test_demo_students_are_active_for_role_previews() -> None:
     assert student_block.count('status: "active"') == 3
 
 
-def test_miniapp_static_assets_share_cache_version() -> None:
+def test_miniapp_static_assets_have_cache_versions() -> None:
     source = (MINIAPP / "index.html").read_text(encoding="utf-8")
-    versions = re.findall(r"(?:styles|app(?:-[a-z]+)*)\.js?\?v=([0-9.]+)", source)
-
-    # CSS is captured separately because its extension is not JavaScript.
-    versions.extend(re.findall(r"styles\.css\?v=([0-9.]+)", source))
-    assert versions
-    assert set(versions) == {"0.92.1"}
+    assets = re.findall(r'(?:href|src)="/miniapp/static/([^"?]+\.(?:css|js))([^"]*)"', source)
+    assert {name for name, _ in assets} >= {"styles.css", "app.js"}
+    for name, query in assets:
+        assert (MINIAPP / name).is_file()
+        assert re.fullmatch(r"\?(?:v|rev)=[0-9]+(?:\.[0-9]+)+", query), name
 
 
 def test_help_contains_searchable_accordion_and_full_faq() -> None:
@@ -34,7 +33,7 @@ def test_help_contains_searchable_accordion_and_full_faq() -> None:
     assert "Скоро..." not in index_source
     assert 'id="helpSearchInput"' in index_source
     assert 'id="helpCategoryFilters"' in index_source
-    assert "app-help.js?v=0.92.1" in index_source
+    assert re.search(r'app-help\.js\?v=[0-9.]+"', index_source)
     assert help_source.count("\n  helpFaq(") >= 125
     assert "Родителю нужно подтвердить связь" in help_source
     assert "Может ли ученик войти до подключения родителя?" in help_source

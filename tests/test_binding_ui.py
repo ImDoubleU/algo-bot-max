@@ -85,7 +85,9 @@ def test_access_screen_mobile_guidance_and_retry(binding_browser, scenario):
     elif scenario == "expired":
         assert "Привязка сохранена" in text and "Нужно подключить родителя" not in text
     elif scenario == "network":
-        assert "Привязка от этого не меняется" in text
+        assert "Проверьте интернет и нажмите «Повторить»" in text
+        assert page.locator("body").get_attribute("data-launch-stage") == "network_failed"
+        assert page.get_by_role("button", name="Повторить", exact=True).is_visible()
     else:
         assert "Откройте кабинет через MAX" in text
     page.locator("#retryAccessButton").click()

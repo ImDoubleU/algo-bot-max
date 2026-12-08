@@ -95,6 +95,8 @@ from app.schemas.miniapp import (
     MiniAppProductRead,
     MiniAppProductUpsert,
     MiniAppSessionRead,
+    MiniAppStaffIntroRead,
+    MiniAppStaffIntroUpdate,
     MiniAppStaffAssignmentRead,
     MiniAppStaffAssignmentUpdate,
     MiniAppStaffInvitationCreate,
@@ -109,6 +111,8 @@ from app.schemas.miniapp import (
     MiniAppStudentBalanceUpdate,
     MiniAppStudentBirthDateUpdate,
     MiniAppStudentCreate,
+    MiniAppStudentBulkResult,
+    MiniAppStudentBulkUpdate,
     MiniAppStudentInvitationRead,
     MiniAppStudentRegistryRead,
     MiniAppStudentStatusUpdate,
@@ -159,6 +163,7 @@ from app.services.miniapp import (
     get_miniapp_ops_summary,
     get_miniapp_order_instruction,
     get_miniapp_session,
+    acknowledge_staff_intro,
     get_miniapp_staff_notification_settings,
     get_miniapp_student_invitation,
     import_miniapp_crm_students,
@@ -187,6 +192,7 @@ from app.services.miniapp import (
     update_miniapp_staff_assignment,
     update_miniapp_staff_notification_settings,
     update_miniapp_student,
+    update_miniapp_students_bulk,
     update_miniapp_student_access_policy,
     update_miniapp_student_birth_date,
     update_miniapp_student_status,
@@ -525,6 +531,25 @@ async def miniapp_session(
     request.state.audit_reason = result.access_reason
     request.state.audit_tenant_slug = result.tenant_slug
     return result
+
+
+@router.put("/staff/intro", response_model=MiniAppStaffIntroRead)
+async def miniapp_acknowledge_staff_intro(
+    payload: MiniAppStaffIntroUpdate,
+    db: DbSession,
+    identity: MiniAppIdentityDep,
+) -> MiniAppStaffIntroRead:
+    tenant_slug = _authorized_tenant_slug(
+        identity, max_user_id=payload.max_user_id, tenant_slug=payload.tenant_slug
+    )
+    try:
+        level = await acknowledge_staff_intro(
+            db, max_user_id=payload.max_user_id, tenant_slug=tenant_slug,
+            role=payload.role, outcome=payload.outcome,
+        )
+    except MiniAppStoreError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return MiniAppStaffIntroRead(staff_intro_level=level)
 
 
 @router.post(
@@ -1091,6 +1116,30 @@ async def miniapp_student_create(
 
 
 @router.patch(
+    "/students/bulk-edit",
+    response_model=MiniAppStudentBulkResult,
+)
+async def miniapp_students_bulk_update(
+    payload: MiniAppStudentBulkUpdate,
+    db: DbSession,
+    identity: MiniAppIdentityDep,
+) -> MiniAppStudentBulkResult:
+    _authorized_tenant_slug(
+        identity,
+        max_user_id=payload.max_user_id,
+        tenant_slug=payload.tenant_slug,
+    )
+    try:
+        return await update_miniapp_students_bulk(
+            db,
+            payload=payload,
+            default_tenant_slug=get_settings().default_tenant_slug,
+        )
+    except MiniAppStoreError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.patch(
     "/students/{student_id}/birth-date",
     response_model=MiniAppStudentRegistryRead,
 )
@@ -1111,6 +1160,31 @@ async def miniapp_student_birth_date_update(
             student_id=student_id,
             payload=payload,
             default_tenant_slug=get_settings().default_tenant_slug,
+        )
+    except MiniAppStoreError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.put(
+    "/students/access-policy",
+    response_model=MiniAppStudentAccessPolicyRead,
+)
+async def miniapp_update_student_access_policy(
+    payload: MiniAppStudentAccessPolicyUpdate,
+    db: DbSession,
+    identity: MiniAppIdentityDep,
+) -> MiniAppStudentAccessPolicyRead:
+    settings = get_settings()
+    _authorized_tenant_slug(
+        identity,
+        max_user_id=payload.max_user_id,
+        tenant_slug=payload.tenant_slug,
+    )
+    try:
+        return await update_miniapp_student_access_policy(
+            db,
+            payload=payload,
+            default_tenant_slug=settings.default_tenant_slug,
         )
     except MiniAppStoreError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -1303,31 +1377,6 @@ async def miniapp_student_invitation(
             max_user_id=max_user_id,
             tenant_slug=resolved_tenant,
             student_id=student_id,
-        )
-    except MiniAppStoreError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-
-
-@router.put(
-    "/students/access-policy",
-    response_model=MiniAppStudentAccessPolicyRead,
-)
-async def miniapp_update_student_access_policy(
-    payload: MiniAppStudentAccessPolicyUpdate,
-    db: DbSession,
-    identity: MiniAppIdentityDep,
-) -> MiniAppStudentAccessPolicyRead:
-    settings = get_settings()
-    _authorized_tenant_slug(
-        identity,
-        max_user_id=payload.max_user_id,
-        tenant_slug=payload.tenant_slug,
-    )
-    try:
-        return await update_miniapp_student_access_policy(
-            db,
-            payload=payload,
-            default_tenant_slug=settings.default_tenant_slug,
         )
     except MiniAppStoreError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -2110,6 +2159,7 @@ async def miniapp_cart(
     identity: MiniAppIdentityDep,
     max_user_id: Annotated[int, Query(gt=0)],
     tenant_slug: str | None = None,
+    checkout_key: Annotated[str | None, Query(min_length=8, max_length=128)] = None,
 ) -> MiniAppCartRead:
     resolved_tenant = _authorized_tenant_slug(
         identity,
@@ -2122,6 +2172,7 @@ async def miniapp_cart(
             max_user_id=max_user_id,
             tenant_slug=resolved_tenant,
             student_id=student_id,
+            checkout_key=checkout_key,
         )
     except MiniAppStoreError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

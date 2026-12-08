@@ -147,7 +147,11 @@ async def deliver_next_teacher_digest(
     title = "На площадку доставлены заказы"
     text = title + "\n\n" + "\n\n".join(lines[i] for i in digest.order_ids if i in lines)
     miniapp_url = build_miniapp_url(user_id=teacher.max_user_id, view="orders")
-    buttons = [[miniapp_button("Открыть заказы", miniapp_url)]] if miniapp_url else []
+    launch_payload = f"order_{next(iter(lines))}" if len(lines) == 1 else "orders_to_issue"
+    buttons = (
+        [[miniapp_button("Открыть заказы", miniapp_url, payload=launch_payload)]]
+        if miniapp_url else []
+    )
     attachments = inline_keyboard_with_main_menu(buttons)
     digest.attempts += 1
     try:

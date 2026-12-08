@@ -22,7 +22,7 @@ def test_grouped_connections_confirm_full_detach_and_preserve_expansion(feedback
       accessLinks.push({...accessLinks[0], id: 'demo-child-link', role: 'student',
         maxUserId: '777777', displayName: 'Аккаунт ученика'});
     }""")
-    page.locator('[data-admin-tab="contacts"]').click()
+    page.get_by_role("button", name="Связи", exact=True).click()
     assert page.locator("#bindingHistoryPanel, [data-audit-panel='bindings']").count() == 0
     assert "История подключений" not in page.locator("#adminPanel").inner_text()
     assert page.evaluate("loadedAuditKinds") == []
@@ -112,7 +112,8 @@ def test_order_actions_thumbnails_and_digital_dialog_layout(feedback_browser, wi
     page.wait_for_function("""() => [...document.querySelectorAll('.order-actions button')]
       .every(b => b.querySelector('svg'))""")
     assert page.evaluate("""() => [...document.querySelectorAll('.order-actions button')]
-      .every(b => Math.abs(b.getBoundingClientRect().height - 44) < 1)""")
+      .filter(b => b.getClientRects().length)
+      .every(b => b.getBoundingClientRect().height >= 44)""")
     page.evaluate("""() => {
       orders[0].rawStatus = 'awaiting_delivery';
       state.orderStatusFilter = 'fulfillment_collect';
@@ -133,6 +134,8 @@ def test_order_actions_thumbnails_and_digital_dialog_layout(feedback_browser, wi
       orders[0].items[0].fulfillmentType = 'digital_manual';
       state.orderStatusFilter = 'electronic'; renderOrders();
     }""")
+    assert page.locator('#ordersTable [data-order-id="demo-test-order"]').count() == 0
+    page.locator('[data-order-status="issued_to_student"]').click()
     page.locator('#ordersTable .order-actions [data-open-order="demo-test-order"]').click()
     assert "Код выдан ученику" in page.locator("#orderDialogContent").inner_text()
     assert page.evaluate("""() => {

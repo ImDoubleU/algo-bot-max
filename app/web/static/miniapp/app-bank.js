@@ -329,6 +329,7 @@ function resetBankData() {
   state.bankSummary = null;
   state.bankLoadedStudentId = "";
   state.bankLoading = false;
+  state.bankRequest = null;
   state.bankError = "";
   state.bankSettings = null;
   state.bankReport = null;
@@ -353,10 +354,21 @@ async function fetchBankSummary(studentId) {
   return normalizeBankSummary(await response.json());
 }
 
+async function fetchBankSettings() {
+  if (apiContext.demoMode) return demoBankManagement().settings;
+  const response = await apiFetch(apiUrl("/api/v1/miniapp/bank/settings", {
+    max_user_id: apiContext.maxUserId,
+    tenant_slug: apiContext.tenantSlug,
+  }));
+  if (!response.ok) throw new Error(await parseApiError(response));
+  return normalizeBankSettings(await response.json());
+}
+
 async function loadBankData(force = false) {
   if (!roleViews(state.role).includes("bank") || !state.hasAccess) return;
   if (state.role === "admin") {
     if (state.bankManagementLoading || (state.bankSettings && state.bankReport && !force)) return;
+    const tenantSlug = apiContext.tenantSlug;
     state.bankManagementLoading = true;
     state.bankManagementError = "";
     renderBankView();
@@ -370,55 +382,70 @@ async function loadBankData(force = false) {
           max_user_id: apiContext.maxUserId,
           tenant_slug: apiContext.tenantSlug,
         };
-        const [settingsResponse, reportResponse] = await Promise.all([
-          apiFetch(apiUrl("/api/v1/miniapp/bank/settings", params)),
+        const [settings, reportResponse] = await Promise.all([
+          fetchBankSettings(),
           apiFetch(apiUrl("/api/v1/miniapp/bank/report", params)),
         ]);
-        if (!settingsResponse.ok) throw new Error(await parseApiError(settingsResponse));
         if (!reportResponse.ok) throw new Error(await parseApiError(reportResponse));
-        state.bankSettings = normalizeBankSettings(await settingsResponse.json());
-        state.bankReport = normalizeBankReport(await reportResponse.json());
+        const report = normalizeBankReport(await reportResponse.json());
+        if (tenantSlug !== apiContext.tenantSlug) return;
+        state.bankSettings = settings;
+        state.bankReport = report;
+        renderCityBankSettings();
       }
     } catch (error) {
-      state.bankManagementError = error.message || "Не удалось загрузить данные банка";
+      if (tenantSlug === apiContext.tenantSlug) {
+        state.bankManagementError = error.message || "Не удалось загрузить данные банка";
+      }
       if (force) throw error;
     } finally {
-      state.bankManagementLoading = false;
-      renderBankView();
+      if (tenantSlug === apiContext.tenantSlug) {
+        state.bankManagementLoading = false;
+        renderBankView();
+      }
     }
     return;
   }
 
   const studentId = String(state.activeStudentId || "");
+  const tenantSlug = apiContext.tenantSlug;
   if (!studentId) {
     state.bankError = "Нет доступного профиля ученика";
     renderBankView();
     return;
   }
   if (
-    state.bankLoading ||
+    (state.bankRequest?.studentId === studentId && state.bankRequest.tenantSlug === tenantSlug) ||
     (!force && state.bankSummary && state.bankLoadedStudentId === studentId)
   ) return;
+  const request = { studentId, tenantSlug };
+  state.bankRequest = request;
   state.bankLoading = true;
   state.bankError = "";
   if (state.bankLoadedStudentId !== studentId) state.bankSummary = null;
   state.bankLoadedStudentId = studentId;
   renderBankView();
+  const isCurrent = () => state.bankRequest === request && state.activeStudentId === studentId &&
+    apiContext.tenantSlug === tenantSlug;
   try {
-    if (apiContext.demoMode) {
-      state.bankSummary = state.bankSummary && state.bankSummary.studentId === studentId
+    const summary = apiContext.demoMode
+      ? state.bankSummary && state.bankSummary.studentId === studentId
         ? state.bankSummary
-        : demoBankSummary(studentId);
-    } else {
-      state.bankSummary = await fetchBankSummary(studentId);
-    }
-    syncBankPersonalBalance(state.bankSummary);
+        : demoBankSummary(studentId)
+      : await fetchBankSummary(studentId);
+    if (!isCurrent()) return;
+    state.bankSummary = summary;
+    syncBankPersonalBalance(summary);
   } catch (error) {
+    if (!isCurrent()) return;
     state.bankError = error.message || "Не удалось загрузить вклад";
     if (force) throw error;
   } finally {
-    state.bankLoading = false;
-    renderBankView();
+    if (state.bankRequest === request) {
+      state.bankRequest = null;
+      state.bankLoading = false;
+      renderBankView();
+    }
   }
 }
 
@@ -474,9 +501,9 @@ function syncBankPersonalBalance(summary) {
 
 function bankBalanceMarkup(summary, compact = false) {
   const items = [
-    ["Личный счет", summary.personalBalance, "wallet-cards"],
+    ["Личный счёт", summary.personalBalance, "wallet-cards"],
     ["В банке", summary.bankBalance, "landmark"],
-    ["Всего AC", summary.totalBalance, "coins"],
+    ["Всего АС", summary.totalBalance, "coins"],
   ];
   return `
     <div class="bank-balances ${compact ? "is-compact" : ""}">
@@ -611,9 +638,8 @@ function renderCustomerBank(summary) {
   return `
     <div class="section-heading bank-heading">
       <div>
-        <p class="eyebrow">Астрокоины</p>
         <h2>Банк</h2>
-        <span>${escapeHtml(summary.studentName)}</span>
+        ${state.role === "parent" && sortedStudents().length < 2 ? `<span>${escapeHtml(summary.studentName)}</span>` : ""}
       </div>
     </div>
     ${bankBalanceMarkup(summary)}
@@ -662,6 +688,18 @@ function bankReportFilteredEntries() {
   });
 }
 
+function bankRateForm(settings, id = "bankRateForm") {
+  return `
+    <form id="${id}" class="bank-rate-form" data-bank-rate-form>
+      <label>
+        <span>Процент годовых</span>
+        <span class="bank-rate-input"><input name="annual_rate" type="number" min="0" max="100" step="0.01" value="${(settings.annualRateBps / 100).toFixed(2)}" required /><b>%</b></span>
+      </label>
+      <button class="primary-action" type="submit">Сохранить</button>
+    </form>
+  `;
+}
+
 function renderBankManagement() {
   const settings = state.bankSettings;
   const report = state.bankReport;
@@ -681,15 +719,7 @@ function renderBankManagement() {
         <div><p class="eyebrow">Настройка города</p><h3>Процентная ставка</h3></div>
         <span>Действует с ${bankDateLabel(settings.effectiveOn)}</span>
       </div>
-      <form id="bankRateForm" class="bank-rate-form">
-        <label>
-          <span>Процент годовых</span>
-          <span class="bank-rate-input"><input name="annual_rate" type="number" min="0" max="100" step="0.01" value="${(settings.annualRateBps / 100).toFixed(2)}" required /><b>%</b></span>
-        </label>
-        <button class="primary-action" type="submit">
-          <i data-lucide="save"></i><span>Сохранить</span>
-        </button>
-      </form>
+      ${bankRateForm(settings)}
     </section>
     <section class="bank-report-section">
       <div class="bank-section-head">
@@ -723,11 +753,11 @@ function renderBankManagement() {
               <strong>${escapeHtml(entry.studentName)}</strong>
               <small>${escapeHtml([entry.groupName, entry.teacherName].filter(Boolean).join(" · ") || "Группа не указана")}</small>
             </span>
-            <span><small>Личный счет</small><strong>${entry.personalBalance.toLocaleString("ru-RU")} AC</strong></span>
+            <span><small>Личный счёт</small><strong>${entry.personalBalance.toLocaleString("ru-RU")} AC</strong></span>
             <span><small>В банке</small><strong>${entry.bankBalance.toLocaleString("ru-RU")} AC</strong></span>
             <span><small>Внесено</small><strong>${entry.principalAmount.toLocaleString("ru-RU")} AC</strong></span>
             <span><small>Проценты</small><strong>${entry.capitalizedInterest.toLocaleString("ru-RU")} AC</strong></span>
-            <span><small>Всего AC</small><strong>${entry.totalBalance.toLocaleString("ru-RU")} AC</strong></span>
+            <span><small>Всего АС</small><strong>${entry.totalBalance.toLocaleString("ru-RU")} AC</strong></span>
             <span><small>Ставка</small><strong>${bankRateLabel(entry.annualRateBps)}</strong></span>
             <span><small>Срок</small><strong>${bankDateLabel(entry.openedOn)} – ${bankDateLabel(entry.maturityOn)}</strong></span>
             <span class="status-badge ${entry.status === "active" ? "ok" : "warn"}">${escapeHtml(BANK_DEPOSIT_STATUS[entry.status] || entry.status)}</span>
@@ -1106,37 +1136,37 @@ async function confirmBankAction() {
 async function saveBankRate(annualRateBps) {
   if (state.bankRateSaving) return;
   state.bankRateSaving = true;
+  const tenantSlug = apiContext.tenantSlug;
   const button = qs("#confirmBankActionButton");
   if (button) button.disabled = true;
   try {
     if (apiContext.demoMode) {
       state.bankSettings.annualRateBps = annualRateBps;
       state.bankSettings.effectiveOn = bankDateInputValue(0);
-      state.bankReport.annualRateBps = annualRateBps;
-      state.bankReport.entries.forEach((entry) => { entry.annualRateBps = annualRateBps; });
+      if (state.bankReport) {
+        state.bankReport.annualRateBps = annualRateBps;
+        state.bankReport.entries.forEach((entry) => { entry.annualRateBps = annualRateBps; });
+      }
     } else {
       const response = await apiFetch("/api/v1/miniapp/bank/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           max_user_id: Number(apiContext.maxUserId),
-          tenant_slug: apiContext.tenantSlug || undefined,
+          tenant_slug: tenantSlug || undefined,
           annual_rate_bps: annualRateBps,
         }),
       });
       if (!response.ok) throw new Error(await parseApiError(response));
-      state.bankSettings = normalizeBankSettings(await response.json());
-      const reportResponse = await apiFetch(
-        apiUrl("/api/v1/miniapp/bank/report", {
-          max_user_id: apiContext.maxUserId,
-          tenant_slug: apiContext.tenantSlug,
-        }),
-      );
-      if (!reportResponse.ok) throw new Error(await parseApiError(reportResponse));
-      state.bankReport = normalizeBankReport(await reportResponse.json());
+      const settings = normalizeBankSettings(await response.json());
+      if (tenantSlug !== apiContext.tenantSlug) return;
+      state.bankSettings = settings;
+      state.bankReport = null;
     }
     closeBankConfirmation({ restoreFocus: false });
+    renderCityBankSettings();
     renderBankView();
+    if (state.view === "bank" && !apiContext.demoMode) void loadBankData(true).catch(console.warn);
     showNotice(`Ставка ${bankRateLabel(annualRateBps)} действует с сегодняшнего дня`);
   } catch (error) {
     showNotice(error.message || "Не удалось изменить ставку", "danger");
@@ -1155,7 +1185,7 @@ document.addEventListener("submit", (event) => {
   } else if (form.id === "bankTopUpForm") {
     event.preventDefault();
     void submitBankTopUp(form);
-  } else if (form.id === "bankRateForm") {
+  } else if (form.matches("[data-bank-rate-form]")) {
     event.preventDefault();
     if (!form.reportValidity() || !state.bankSettings) return;
     const rate = Number(new FormData(form).get("annual_rate"));

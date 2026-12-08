@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import (
     AssignmentStatus,
@@ -191,6 +191,30 @@ class MiniAppStudentUpdate(BaseModel):
     status: StudentStatus
 
 
+MAX_BULK_STUDENT_EDITS = 5000
+
+
+class MiniAppStudentBulkChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    teacher_name: str | None = Field(default=None, max_length=160)
+    group_name: str | None = Field(default=None, max_length=160)
+    course_name: str | None = Field(default=None, max_length=160)
+    venue_name: str | None = Field(default=None, max_length=160)
+
+
+class MiniAppStudentBulkUpdate(BaseModel):
+    max_user_id: int = Field(gt=0)
+    tenant_slug: str | None = None
+    student_ids: list[UUID] = Field(min_length=1, max_length=MAX_BULK_STUDENT_EDITS)
+    changes: MiniAppStudentBulkChanges
+
+
+class MiniAppStudentBulkResult(BaseModel):
+    updated: int
+    unchanged: int
+
+
 class MiniAppStudentBirthDateUpdate(BaseModel):
     max_user_id: int = Field(gt=0)
     tenant_slug: str | None = None
@@ -282,6 +306,7 @@ class MiniAppLedgerRead(BaseModel):
     category: LedgerCategory = LedgerCategory.ACCRUAL
     entry_type: str | None = None
     correlation_key: str | None = None
+    order_id: UUID | None = None
     amount: int
     reason: str
     comment: str | None = None
@@ -511,6 +536,30 @@ class MiniAppCrmCityDistributionRead(BaseModel):
     skipped_rows: int = 0
 
 
+class MiniAppCrmFieldChangeRead(BaseModel):
+    field: str
+    before: str | None
+    after: str | None
+
+
+class MiniAppCrmCellErrorRead(BaseModel):
+    field: str
+    cell: str | None
+    message: str
+
+
+class MiniAppCrmRowPreviewRead(BaseModel):
+    row_number: int
+    student_name: str
+    city_name: str
+    group_name: str | None = None
+    teacher_name: str | None = None
+    lms_student_id: str | None = None
+    result: Literal["new", "updated", "unchanged", "error"]
+    changes: list[MiniAppCrmFieldChangeRead] = Field(default_factory=list)
+    errors: list[MiniAppCrmCellErrorRead] = Field(default_factory=list)
+
+
 class MiniAppCrmImportRead(BaseModel):
     tenant_slug: str
     filename: str
@@ -532,6 +581,8 @@ class MiniAppCrmImportRead(BaseModel):
     created_contact_student_links: int = 0
     skipped_rows: int = 0
     city_distribution: list[MiniAppCrmCityDistributionRead] = Field(default_factory=list)
+    preview_rows: list[MiniAppCrmRowPreviewRead] = Field(default_factory=list)
+    can_import: bool = True
 
 
 class MiniAppProductInventoryWrite(BaseModel):
@@ -592,6 +643,7 @@ class MiniAppCartItemRead(BaseModel):
 class MiniAppCartRead(BaseModel):
     student_id: UUID
     items: list[MiniAppCartItemRead] = Field(default_factory=list)
+    checkout_order_number: int | None = None
 
 
 class MiniAppOrderItemRead(BaseModel):
@@ -786,6 +838,7 @@ class MiniAppAccrualRead(BaseModel):
     credited_students: int
     amount: int
     total_astrocoins: int
+    undo_until: datetime | None = None
 
 
 class MiniAppAccrualRuleRead(BaseModel):
@@ -1030,6 +1083,17 @@ class MiniAppWarehousePreferenceRead(BaseModel):
     warehouse_name: str
 
 
+class MiniAppStaffIntroUpdate(BaseModel):
+    max_user_id: int = Field(gt=0)
+    tenant_slug: str
+    role: StaffRole
+    outcome: Literal["completed", "skipped", "dismissed"] = "completed"
+
+
+class MiniAppStaffIntroRead(BaseModel):
+    staff_intro_level: int
+
+
 class MiniAppSessionRead(BaseModel):
     tenant_slug: str
     has_access: bool = False
@@ -1037,6 +1101,8 @@ class MiniAppSessionRead(BaseModel):
     access_message: str | None = None
     account: MiniAppAccountRead | None
     staff_roles: list[StaffRole]
+    staff_intro_level: int = 0
+    collection_offers_enabled: bool = False
     feedback_enabled: bool = False
     student_roles: list[StudentAccessRole]
     teacher_profile: MiniAppTeacherProfileRead | None = None

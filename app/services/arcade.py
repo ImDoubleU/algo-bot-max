@@ -539,6 +539,12 @@ class ArcadeStore:
                 raise ArcadeError("Способ управления изменился. Выбери его перед новой партией.")
         try:
             report = arcade_runtime.verify(setup, actions, ticks)
+        except arcade_runtime.ArcadeVerificationTimeout as error:
+            with self.db() as db:
+                self._log(db, player, session, "replay_timeout", row["game"])
+            raise ArcadeError(
+                "Проверка заняла больше времени. Нажми «Повторить отправку», чтобы сохранить эту партию."
+            ) from error
         except arcade_runtime.InvalidArcadeRun as error:
             with self.db() as db:
                 self._log(db, player, session, "replay_rejected", type(error.__cause__).__name__)

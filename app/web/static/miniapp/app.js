@@ -20,6 +20,8 @@ function renderAll() {
   if (canAccessHelp()) renderHelpFaq();
   syncTeacherProfileControl();
   refreshIcons();
+  maybeShowStaffIntro();
+  queueStaffIntroTarget();
 }
 
 async function exportCurrentProducts() {
@@ -83,7 +85,7 @@ async function importProductsFromFile() {
     if (!response.ok) throw new Error(await parseApiError(response));
 
     const result = await response.json();
-    await refreshCatalogAndOpsSummary();
+    await loadCatalog();
     state.productImportFile = null;
     state.productImportFileName = "";
     showNotice(
@@ -98,6 +100,7 @@ async function importProductsFromFile() {
 }
 
 async function importCrmStudents(dryRun) {
+  if (state.crmImporting) return;
   const input = qs("#crmImportFile");
   const file = state.crmImportFile || input?.files?.[0] || null;
   if (!file) {
@@ -108,20 +111,28 @@ async function importCrmStudents(dryRun) {
     showNotice("Импорт доступен после входа администратора", "danger");
     return;
   }
-  if (!dryRun && !state.crmImportPreview) {
+  if (!dryRun && (!state.crmImportPreview?.dry_run || state.crmImportPreview.can_import === false)) {
     showNotice("Сначала проверьте выбранный файл", "danger");
     return;
   }
 
+  const tenant = apiContext.tenantSlug;
   const formData = new FormData();
   formData.set("max_user_id", apiContext.maxUserId);
-  if (apiContext.tenantSlug) formData.set("tenant_slug", apiContext.tenantSlug);
+  if (tenant) formData.set("tenant_slug", tenant);
   formData.set("sheet_name", "Шаблон");
   formData.set("dry_run", String(dryRun));
   formData.set("student_status", state.crmStudentStatus);
   formData.set("file", file);
 
   state.crmImporting = true;
+  state.crmImportError = "";
+  if (dryRun) {
+    state.crmImportPreview = null;
+    state.crmPreviewFilter = "all";
+    state.crmPreviewCity = null;
+    state.crmPreviewLimit = 40;
+  }
   renderAdminPanel();
   try {
     const response = await apiFetch("/api/v1/miniapp/students/import", {
@@ -130,23 +141,23 @@ async function importCrmStudents(dryRun) {
     });
     if (!response.ok) throw new Error(await parseApiError(response));
     const result = await response.json();
-    state.crmImportPreview = result;
+    if (tenant !== apiContext.tenantSlug) return;
+    state.crmImportPreview = dryRun ? result : {
+      ...result,
+      preview_rows: state.crmImportPreview?.preview_rows || [],
+    };
     if (dryRun) {
-      showNotice(
-        `Файл проверен: ${result.parsed_rows} строк, ${result.distinct_groups} групп, ${result.distinct_cities} городов`,
-      );
+      if (result.can_import === false) state.crmPreviewFilter = "error";
     } else {
       await loadSession();
       state.adminStudents = [];
       state.adminStudentsLoaded = false;
       state.adminStudentsError = "";
       state.adminHistoryLoaded = false;
-      showNotice(
-        `Импорт завершен: новых ${result.created_students}, обновлено ${result.updated_students}, городов ${result.distinct_cities}`,
-      );
     }
   } catch (error) {
-    showNotice(error.message || "Не удалось импортировать файл", "danger");
+    if (tenant !== apiContext.tenantSlug) return;
+    state.crmImportError = error.message || "Не удалось импортировать файл";
   } finally {
     state.crmImporting = false;
     renderAll();
@@ -520,7 +531,7 @@ async function saveProductFromForm() {
     state.productEditorOpen = false;
     resetProductPhotoSelection();
     showNotice(`Товар "${result.name}" сохранен`);
-    await refreshCatalogAndOpsSummary();
+    await loadCatalog();
     renderAll();
   } catch (error) {
     showNotice(error.message || "Не удалось сохранить товар", "danger");
@@ -572,7 +583,7 @@ async function deleteProduct(productId) {
         { method: "DELETE" },
       );
       if (!response.ok) throw new Error(await parseApiError(response));
-      await refreshCatalogAndOpsSummary();
+      await loadCatalog();
     }
     if (state.editingProductId === product.id) {
       state.editingProductId = "";
@@ -831,7 +842,7 @@ async function toggleProductStatus(productId) {
     if (product.photoUrl) formData.set("existing_photo_url", product.photoUrl);
     const response = await apiFetch("/api/v1/miniapp/products/save", { method: "POST", body: formData });
     if (!response.ok) throw new Error(await parseApiError(response));
-    await refreshCatalogAndOpsSummary();
+    await loadCatalog();
     showNotice(nextStatus === "active" ? "Товар опубликован" : "Товар скрыт");
   } catch (error) {
     showNotice(error.message || "Не удалось изменить статус товара", "danger");
@@ -842,7 +853,7 @@ async function toggleProductStatus(productId) {
 }
 
 function addCartItem(product, quantityValue) {
-  if (!canUseStoreCart()) return false;
+  if (!canUseStoreCart() || state.orderSavingStudentId === state.activeStudentId) return false;
   const existingType = Array.from(state.cart.values())
     .map((item) => productById(item.productId)?.fulfillmentType || "warehouse")
     .find(Boolean);
@@ -966,6 +977,7 @@ function orderWarehouseOptions(item) {
 }
 
 function renderOrderDialog(order) {
+  const teacherOrder = isTeacherOrderView();
   const needsWarehouseAssignment = canAssignOrderWarehouses(order);
   const isDigitalOrder = orderIsDigital(order);
   const hasAccountItems = orderHasAccountItems(order);
@@ -1005,7 +1017,7 @@ function renderOrderDialog(order) {
                     </select>
                   </label>
                 `
-              : ["teacher", "admin"].includes(state.role) && item.warehouseName
+              : !teacherOrder && ["teacher", "admin"].includes(state.role) && item.warehouseName
                 ? `<div class="student-meta">${escapeHtml(item.warehouseName)}</div>`
                 : "";
             const issuedCodes = (item.issuedCodes || []).length
@@ -1031,7 +1043,7 @@ function renderOrderDialog(order) {
                 </section>`
               : "";
             return `
-              <div class="order-detail-item ${needsWarehouseAssignment ? "needs-warehouse" : ""} ${isDigitalItem ? "is-digital" : ""}">
+              <div class="order-detail-item ${needsWarehouseAssignment ? "needs-warehouse" : ""} ${isDigitalItem ? "is-digital" : ""} ${teacherOrder ? "is-teacher-item" : ""}">
                 <span class="order-detail-thumb">
                   ${product?.photoThumbnailUrl || product?.photoUrl ? `<img src="${escapeHtml(product.photoThumbnailUrl || product.photoUrl)}" alt="${escapeHtml(item.productName || "Товар")}" />` : `<i data-lucide="${product ? productFallbackIcon(product) : "package"}"></i>`}
                 </span>
@@ -1041,14 +1053,14 @@ function renderOrderDialog(order) {
                       <strong>${escapeHtml(item.productName || "Товар")}</strong>
                       <div class="student-meta">${Number(item.quantity || 0)} шт.</div>
                     </div>
-                    ${isDigitalItem ? `<strong class="order-detail-price">${Number(item.totalPrice || 0)} AC</strong>` : ""}
+                    ${isDigitalItem && !teacherOrder ? `<strong class="order-detail-price">${Number(item.totalPrice || 0)} AC</strong>` : ""}
                   </div>
                   ${warehouseControl}
                   ${item.recipientValue ? `<div class="order-recipient"><span>${escapeHtml(recipientFieldLabel(item.recipientField))}</span><strong>${escapeHtml(item.recipientValue)}</strong><button type="button" class="subtle-action" data-copy-recipient="${escapeHtml(item.recipientValue)}" aria-label="Скопировать аккаунт"><i data-lucide="copy"></i></button></div>` : ""}
                   ${item.recipientField && order.rawStatus === "issued_to_student" ? '<div class="account-order-completed"><i data-lucide="circle-check"></i><strong>Заказ выполнен</strong></div>' : ""}
                   ${isDigitalItem ? "" : issuedCodes}
                 </div>
-                ${isDigitalItem ? "" : `<strong class="order-detail-price">${Number(item.totalPrice || 0)} AC</strong>`}
+                ${isDigitalItem || teacherOrder ? "" : `<strong class="order-detail-price">${Number(item.totalPrice || 0)} AC</strong>`}
                 ${isDigitalItem ? issuedCodes : ""}
               </div>
             `;
@@ -1058,7 +1070,7 @@ function renderOrderDialog(order) {
     : `
         <div class="order-detail-item">
           <div><strong>${escapeHtml(order.item)}</strong></div>
-          ${orderTotalValue(order) ? `<strong>${orderTotalValue(order)} AC</strong>` : ""}
+          ${!teacherOrder && orderTotalValue(order) ? `<strong>${orderTotalValue(order)} AC</strong>` : ""}
         </div>
       `;
 
@@ -1068,54 +1080,41 @@ function renderOrderDialog(order) {
         .reverse()
         .map((event, index) => {
           const comment = orderHistoryComment(event.comment);
+          const label = isDigitalOrder && event.toStatus === "issued_to_student" ? "Заказ выполнен"
+            : isDigitalOrder && event.toStatus === "created" ? "Электронный заказ оформлен"
+            : orderStatusLabel(event.toStatus);
           return `
             <div class="order-history-row ${index === 0 ? "is-current" : "is-complete"}">
               <span class="order-history-marker"><i data-lucide="${index === 0 ? "circle-dot" : "check"}"></i></span>
               <div>
-                <strong>${escapeHtml(
-                  isDigitalOrder && event.toStatus === "issued_to_student"
-                    ? "Заказ выполнен"
-                    : isDigitalOrder && event.toStatus === "created"
-                    ? "Электронный заказ оформлен"
-                    : orderStatusLabel(event.toStatus),
-                )}</strong>
+                <strong>${escapeHtml(label)}</strong>
                 <span>${escapeHtml(formatOrderDate(event.createdAt))}</span>
-                ${comment ? `<div>${escapeHtml(comment)}</div>` : ""}
+                ${comment && (!teacherOrder || comment !== label) ? `<div>${escapeHtml(comment)}</div>` : ""}
               </div>
             </div>
           `;
         })
         .join("")
-    : `
-        <div class="order-history-row">
-          <span class="order-history-marker"><i data-lucide="circle-dot"></i></span>
-          <div><strong>${escapeHtml(orderDisplayStatus(order))}</strong><span>Текущий статус</span></div>
-        </div>
-      `;
+    : '<p class="student-meta">История заказа пока пуста</p>';
 
+  const orderMetadata = [
+    isDigitalOrder ? electronicOrderHint(order) : "",
+    order.schoolName,
+    order.createdAt ? formatOrderDate(order.createdAt) : "",
+  ].filter(Boolean).join(" · ");
   qs("#orderDialogTitle").textContent = `Заказ №${order.id}`;
+  const status = qs("#orderDialogStatus");
+  status.className = `status-badge ${orderStatusTone(order.rawStatus)}`;
+  status.textContent = orderDisplayStatus(order);
   qs("#orderDialogContent").innerHTML = `
-    <div class="order-dialog-summary ${isDigitalOrder ? "is-digital" : ""}">
+    <div class="order-dialog-summary ${isDigitalOrder ? "is-digital" : ""} ${teacherOrder ? "is-teacher-summary" : ""}">
       <div>
-        <span class="status-badge ${escapeHtml(orderStatusTone(order.rawStatus))}">${escapeHtml(orderDisplayStatus(order))}</span>
         ${canViewStudentProfiles() && !orderIsFromOtherTenant(order)
           ? `<button class="student-name-link student-name-link-large" type="button" data-open-student-profile="${escapeHtml(order.studentId)}">${escapeHtml(order.student)}</button>`
           : `<h3>${escapeHtml(order.student)}</h3>`}
-        <div class="student-meta">
-          ${
-            isDigitalOrder
-              ? electronicOrderHint(order)
-              : ["teacher", "admin"].includes(state.role)
-              ? orderHasAssignedWarehouses(order)
-                ? "Склад назначен"
-                : "Ожидает назначения склада"
-              : "Заказ зарезервирован"
-          }
-          ${order.schoolName ? ` · ${escapeHtml(order.schoolName)}` : ""}
-          ${order.createdAt ? ` · ${escapeHtml(formatOrderDate(order.createdAt))}` : ""}
-        </div>
+        ${!teacherOrder && orderMetadata ? `<div class="student-meta">${escapeHtml(orderMetadata)}</div>` : ""}
       </div>
-      <div class="order-dialog-total">${orderTotalValue(order)} AC</div>
+      ${teacherOrder ? "" : `<div class="order-dialog-total">${orderTotalValue(order)} AC</div>`}
     </div>
     <section class="order-detail-section">
       <h3>Состав заказа</h3>
@@ -1157,17 +1156,16 @@ function renderOrderDialog(order) {
   refreshIcons();
 }
 
-async function openOrderDetails(orderId) {
+async function openOrderDetails(orderId, { keepTenant = false } = {}) {
   let order = orders.find((item) => item.id === orderId || item.backendId === orderId);
   if (!order) return;
-  if (orderIsFromOtherTenant(order) && state.availableTenants?.some((tenant) => tenant.tenant_slug === order.tenantSlug)) {
+  if (!keepTenant && orderIsFromOtherTenant(order) && state.availableTenants?.some((tenant) => tenant.tenant_slug === order.tenantSlug)) {
     const targetTenant = order.tenantSlug;
     await switchTenant(targetTenant);
     if (apiContext.tenantSlug !== targetTenant) return;
     order = orders.find((item) => item.backendId === orderId || item.id === orderId);
     if (!order) return;
   }
-  setView("orders");
   const dialog = qs("#orderDialog");
   dialog.dataset.orderId = order.backendId || order.id;
   renderOrderDialog(order);
@@ -1182,27 +1180,15 @@ function closeOrderDialog() {
   dialog.hidden = true;
   dialog.dataset.orderId = "";
   syncDialogBodyClass();
+  maybeShowStaffIntro();
 }
 
 function showCancelOrderForm(orderId) {
   const order = orders.find((item) => item.backendId === orderId || item.id === orderId);
   if (!order) return;
   const canMarkOutOfStock = state.role === "admin";
-  const productOptions = (order.items || [])
-    .map(
-      (item) =>
-        `<option value="${escapeHtml(item.productId)}">${escapeHtml(item.productName)}</option>`,
-    )
-    .join("");
   qs("#orderDialogActions").innerHTML = `
     <div class="order-cancel-form">
-      <div class="order-cancel-head">
-        <span class="order-cancel-icon"><i data-lucide="circle-x"></i></span>
-        <div>
-          <strong>Отмена заказа</strong>
-          <p>Выберите причину. Ученик получит ее вместе с уведомлением.</p>
-        </div>
-      </div>
       <label>
         <span>Причина отмены</span>
         <select id="orderCancelReason">
@@ -1210,30 +1196,14 @@ function showCancelOrderForm(orderId) {
           ${canMarkOutOfStock ? '<option value="Товар закончился">Товар закончился</option>' : ""}
           <option value="Ошибка в заказе">Ошибка в заказе</option>
           <option value="По просьбе родителя">По просьбе родителя</option>
-          <option value="Заказ не актуален">Заказ не актуален</option>
+          <option value="Заказ не актуален">Заказ больше не нужен</option>
           <option value="Другое">Другое</option>
         </select>
       </label>
-      ${
-        canMarkOutOfStock
-          ? `<label id="orderCancelProductField" hidden>
-               <span>Товар</span>
-               <select id="orderCancelProduct">${productOptions}</select>
-             </label>`
-          : ""
-      }
       <label id="orderCancelCustomReasonField" class="order-cancel-wide" hidden>
         <span>Своя причина</span>
         <input id="orderCancelCustomReason" type="text" maxlength="500" placeholder="Коротко объясните причину отмены" />
       </label>
-      ${
-        canMarkOutOfStock
-          ? `<div id="orderCancelStockWarning" class="order-cancel-warning" hidden>
-               <i data-lucide="triangle-alert"></i>
-               <span>Остаток выбранного товара будет обнулен на всех складах.</span>
-             </div>`
-          : ""
-      }
       <div class="order-cancel-actions">
         <button class="secondary-action" type="button" data-cancel-order-back="${escapeHtml(orderId)}">Назад</button>
         <button class="secondary-action danger-action" type="button" data-confirm-order-cancel="${escapeHtml(orderId)}">Отменить заказ</button>
@@ -1248,13 +1218,8 @@ function showCancelOrderForm(orderId) {
 function syncCancelOrderForm() {
   const reason = qs("#orderCancelReason")?.value || "";
   const isCustom = reason === "Другое";
-  const isOutOfStock = reason === "Товар закончился";
   const customField = qs("#orderCancelCustomReasonField");
-  const productField = qs("#orderCancelProductField");
-  const warning = qs("#orderCancelStockWarning");
   if (customField) customField.hidden = !isCustom;
-  if (productField) productField.hidden = !isOutOfStock;
-  if (warning) warning.hidden = !isOutOfStock;
 }
 
 async function assignOrderWarehouses(orderId) {
@@ -1524,10 +1489,7 @@ async function updateOrderAction(orderId, action, cancelData = null) {
   if (action === "cancel") {
     const confirmed = await requestConfirmation({
       title: `Отменить заказ №${order.id}?`,
-      message: "Астрокоины вернутся ученику. Ученик получит уведомление с причиной отмены."
-        + (cancelData?.reason === "Товар закончился"
-          ? " Остаток выбранного товара будет обнулён на всех складах."
-          : ""),
+      message: "Астрокоины вернутся ученику. Он получит уведомление с причиной отмены.",
       confirmLabel: "Да, отменить заказ",
       cancelLabel: "Оставить заказ",
       destructive: true,
@@ -1588,7 +1550,6 @@ async function updateOrderAction(orderId, action, cancelData = null) {
                 tenant_slug: apiContext.tenantSlug || undefined,
                 reason: cancelData?.reason || "Другое",
                 custom_reason: cancelData?.customReason || undefined,
-                out_of_stock_product_id: cancelData?.productId || undefined,
               }
             : {
                 max_user_id: Number(apiContext.maxUserId),
@@ -1868,7 +1829,7 @@ async function saveWarehouseFromForm() {
     state.editingWarehouseId = "";
     state.warehouseEditorOpen = false;
     showNotice(`Склад "${result.name}" сохранен`);
-    await refreshCatalogAndOpsSummary();
+    await loadCatalog();
     renderAll();
   } catch (error) {
     showNotice(error.message || "Не удалось сохранить склад", "danger");
@@ -1940,7 +1901,7 @@ async function deleteWarehouse(warehouseId) {
         { method: "DELETE" },
       );
       if (!response.ok) throw new Error(await parseApiError(response));
-      await refreshCatalogAndOpsSummary();
+      await loadCatalog();
     }
     if (state.defaultWarehouseId === warehouse.id) state.defaultWarehouseId = "";
     if (state.editingWarehouseId === warehouse.id) {
@@ -2455,7 +2416,7 @@ async function saveManagedStaffProfile(accountId) {
 }
 
 function updateCartQuantity(key, value) {
-  if (!canUseStoreCart()) return;
+  if (!canUseStoreCart() || state.orderSavingStudentId === state.activeStudentId) return;
   const item = state.cart.get(key);
   if (!item) return;
   const product = productById(item.productId);
@@ -2472,8 +2433,59 @@ function updateCartQuantity(key, value) {
   renderCart();
 }
 
-async function undoAccrualBatch({ requestKey = "", targets = [], amount = 0, reason = "" }) {
-  if (!targets.length || !amount) return;
+let recentAccrualTimer;
+
+function accrualReceiptKey() {
+  return apiContext.maxUserId && !apiContext.demoMode
+    ? `algo-max-last-accrual:${apiContext.maxUserId}:${apiContext.tenantSlug || "default"}`
+    : "";
+}
+
+function recentAccrualReceipt() {
+  const key = accrualReceiptKey();
+  if (!key) return state.recentAccrual;
+  try {
+    return JSON.parse(localStorage.getItem(key) || "null");
+  } catch {
+    return state.recentAccrual?.scope === key ? state.recentAccrual : null;
+  }
+}
+
+function rememberAccrualReceipt(receipt) {
+  state.recentAccrual = receipt;
+  if (receipt.scope) {
+    try { localStorage.setItem(receipt.scope, JSON.stringify(receipt)); } catch {}
+  }
+  renderRecentAccrual();
+}
+
+function renderRecentAccrual() {
+  const section = qs("#recentAccrualReceipt");
+  if (!section) return;
+  clearTimeout(recentAccrualTimer);
+  const receipt = recentAccrualReceipt();
+  section.hidden = !receipt || !["teacher", "admin"].includes(state.role);
+  if (section.hidden) {
+    section.innerHTML = "";
+    return;
+  }
+  const timeLeft = Date.parse(receipt.undoUntil) - Date.now();
+  const canUndo = !receipt.undone && timeLeft > 0;
+  section.innerHTML = `<div><strong>Последнее начисление</strong>
+    <span>${escapeHtml(receipt.reason)} · ${Number(receipt.count)} учен. · по ${Number(receipt.amount)} AC</span>
+    <small>${receipt.undone ? "Отменено" : escapeHtml(formatOrderDate(receipt.createdAt))}</small>
+    </div>${canUndo ? `<button class="secondary-action" type="button" data-undo-recent-accrual
+      ${state.accrualUndoPending ? "disabled" : ""}>Отменить начисление</button>` : ""}`;
+  if (canUndo) recentAccrualTimer = setTimeout(renderRecentAccrual, Math.min(timeLeft + 100, 301000));
+}
+
+async function undoAccrualBatch(receipt) {
+  const { requestKey = "", targets = [], amount, reason } = receipt || {};
+  if (!amount || receipt.undone || state.accrualUndoPending ||
+      receipt.scope !== accrualReceiptKey() || !(Date.parse(receipt.undoUntil) > Date.now())) return;
+  const tenant = apiContext.tenantSlug;
+  state.accrualUndoPending = true;
+  renderRecentAccrual();
   try {
     if (apiContext.demoMode || !apiContext.maxUserId || targets.some((student) => student.id.startsWith("demo-"))) {
       targets.forEach((student) => {
@@ -2486,17 +2498,21 @@ async function undoAccrualBatch({ requestKey = "", targets = [], amount = 0, rea
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           max_user_id: Number(apiContext.maxUserId),
-          tenant_slug: apiContext.tenantSlug || undefined,
+          tenant_slug: tenant || undefined,
           request_key: requestKey,
         }),
       });
       if (!response.ok) throw new Error(await parseApiError(response));
-      await loadSession();
     }
+    if (recentAccrualReceipt()?.createdAt === receipt.createdAt) rememberAccrualReceipt({ ...receipt, undone: true });
+    if (requestKey && tenant === apiContext.tenantSlug) await loadSession();
     renderAll();
-    showNotice(`Начисление отменено: ${targets.length} учен.`);
+    showNotice(`Начисление отменено: ${receipt.count} учен.`);
   } catch (error) {
     showNotice(error.message || "Не удалось отменить начисление", "danger");
+  } finally {
+    state.accrualUndoPending = false;
+    renderRecentAccrual();
   }
 }
 
@@ -2517,17 +2533,22 @@ async function accrueStudents(targets, amount, reason, groupLabel = "", customRe
         student.id,
       ]);
     });
+    const receipt = {
+      scope: "", targets, amount, reason, count: targets.length,
+      createdAt: new Date().toISOString(), undoUntil: new Date(Date.now() + 300000).toISOString(),
+    };
+    rememberAccrualReceipt(receipt);
     showNotice(`Начислено ${targets.length} учен.: по ${amount} AC · ${reason}`, "ok", {
       actionLabel: "Отменить",
-      onAction: () => undoAccrualBatch({ targets, amount, reason }),
+      onAction: () => undoAccrualBatch(receipt),
       duration: 5000,
     });
-    state.selectedAccrualStudents.clear();
     renderAll();
     return;
   }
 
   state.accrualSaving = true;
+  const receiptScope = accrualReceiptKey();
   renderAccrual();
   try {
     const requestSignature = JSON.stringify({
@@ -2558,14 +2579,19 @@ async function accrueStudents(targets, amount, reason, groupLabel = "", customRe
 
     const result = await response.json();
     const completedRequestKey = state.accrualRequestKey;
+    const receipt = {
+      scope: receiptScope, requestKey: completedRequestKey, amount, reason,
+      count: result.credited_students, createdAt: new Date().toISOString(),
+      undoUntil: result.undo_until || "",
+    };
+    rememberAccrualReceipt(receipt);
     await loadSession();
-    state.selectedAccrualStudents.clear();
     state.accrualRequestKey = "";
     state.accrualRequestSignature = "";
     renderAll();
     showNotice(`Начислено ${result.credited_students} учен.: по ${amount} AC · ${reason}`, "ok", {
-      actionLabel: "Отменить",
-      onAction: () => undoAccrualBatch({ requestKey: completedRequestKey, targets, amount, reason }),
+      actionLabel: receipt.undoUntil ? "Отменить" : "",
+      onAction: () => undoAccrualBatch(receipt),
       duration: 5000,
     });
   } catch (error) {
@@ -2596,52 +2622,70 @@ async function placeOrder() {
     quantity: item.quantity,
     recipient_value: recipients.get(item.productId) || null,
   }));
-  const requestSignature = JSON.stringify({
-    studentId: student.id,
-    items: [...orderItems].sort((left, right) =>
-      left.product_id.localeCompare(right.product_id),
-    ),
-  });
-  if (state.orderRequestSignature !== requestSignature) {
-    state.orderRequestSignature = requestSignature;
-    state.orderRequestKey = createRequestKey();
-  }
-
+  const checkoutStorageKey = `${cartStorageKey(student.id)}:checkout`;
+  const requestKey = checkoutRequestKey(checkoutStorageKey) || createRequestKey();
+  rememberCheckout(checkoutStorageKey, requestKey);
   const payload = {
     max_user_id: Number(apiContext.maxUserId),
     tenant_slug: apiContext.tenantSlug || undefined,
     student_id: student.id,
     items: orderItems,
     comment: "Algo MAX",
-    request_key: state.orderRequestKey,
+    request_key: requestKey,
   };
 
   const button = qs("#confirmOrderButton");
+  const tenantSlug = apiContext.tenantSlug;
+  const cartSyncKey = `${tenantSlug || "default"}:${student.id}`;
   state.orderSaving = true;
+  state.orderSavingStudentId = student.id;
   if (button) button.disabled = true;
   try {
+    await cartSyncChains.get(cartSyncKey)?.catch(() => undefined);
     const response = await apiFetch("/api/v1/miniapp/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!response.ok) throw new Error(await parseApiError(response));
+    if (!response.ok) {
+      if (response.status === 409 && tenantSlug === apiContext.tenantSlug) {
+        await loadServerCart(student.id);
+        if (checkoutRequestKey(checkoutStorageKey) !== requestKey) {
+          if (state.activeStudentId === student.id) closeCheckoutDialog();
+          return;
+        }
+      }
+      if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
+        clearCheckout(checkoutStorageKey, requestKey);
+      }
+      throw new Error(await parseApiError(response));
+    }
 
     const result = await response.json();
     const isDigitalOrder = result.order.status === "issued_to_student";
-    state.cart.clear();
-    state.orderRequestKey = "";
-    state.orderRequestSignature = "";
-    await saveCart();
-    closeCheckoutDialog();
-    await refreshOrderAndInventoryState();
-    if (isDigitalOrder) {
+    clearCheckout(checkoutStorageKey, requestKey);
+    if (tenantSlug !== apiContext.tenantSlug) return;
+
+    const orderedCart = state.carts.get(student.id);
+    for (const item of orderItems) orderedCart?.delete(cartKey(item.product_id));
+    await saveCart(student.id, { sync: false });
+    if (state.activeStudentId === student.id) closeCheckoutDialog();
+    try {
+      await refreshOrderAndInventoryState();
+    } catch (error) {
+      console.warn("Заказ оформлен, список не удалось обновить", error);
+    }
+    if (tenantSlug !== apiContext.tenantSlug) return;
+    const showBuyerOrders = state.activeStudentId === student.id && state.view === "cart";
+    if (isDigitalOrder && showBuyerOrders) {
       state.orderStatusFilter = "issued";
       savePreferences();
     }
-    setView("orders");
+    if (showBuyerOrders) setView("orders");
     showNotice(
-      isDigitalOrder
+      !showBuyerOrders && state.activeStudentId !== student.id
+        ? `Заказ №${result.order.order_number} оформлен для ${student.name}`
+        : isDigitalOrder
         ? `Покупка готова. Откройте заказ №${result.order.order_number}, чтобы посмотреть и скопировать код.`
         : result.items.every((item) => item.fulfillment_type === "digital_manual")
         ? result.items.some((item) => item.recipient_field)
@@ -2655,6 +2699,7 @@ async function placeOrder() {
     renderCart();
   } finally {
     state.orderSaving = false;
+    state.orderSavingStudentId = "";
     if (button) button.disabled = false;
   }
 }
@@ -2776,7 +2821,6 @@ async function saveTeacherProfile(event) {
     state.teacherInvitations = new Map();
     state.teacherInvitationsLoaded = false;
     await loadSession();
-    await loadOpsSummary();
     if (hasStudentQrCapabilities() && state.dashboardMode === "qr") {
       await loadTeacherInvitations(true);
     }
@@ -2908,11 +2952,35 @@ document.addEventListener("click", (event) => {
 
   const activeStudentId = target.dataset.activeStudent;
   if (activeStudentId) {
+    const picker = target.closest(".child-switcher-picker");
+    if (picker) picker.open = false;
     setActiveStudent(activeStudentId);
     return;
   }
 
   const dashboardMode = target.dataset.dashboardMode;
+  if (target.dataset.teacherGroupAction && primaryStaffRole() === "teacher") {
+    const group = state.studentGroupFilter;
+    if (!group || group === "all" || !studentGroups().includes(group)) return;
+    if (target.dataset.teacherGroupAction === "accrual") {
+      state.accrualGroup = group;
+      state.selectedAccrualStudents.clear();
+      setView("accrual");
+      renderAccrual();
+    } else if (target.dataset.teacherGroupAction === "qr" && hasStudentQrCapabilities()) {
+      state.teacherInvitationGroup = group;
+      qs("#dashboardQrTab").click();
+    } else if (target.dataset.teacherGroupAction === "feedback" && canAccessFeedback()) {
+      setView("feedback");
+      void renderFeedback().then(async () => {
+        if (state.view !== "feedback" || !feedbackGroups().includes(group) || !await feedbackCanLeaveEditor()) return;
+        feedbackState.tab = "groups";
+        feedbackSelectGroup(group);
+        await renderFeedback();
+      });
+    }
+    return;
+  }
   if (dashboardMode === "overview" || dashboardMode === "qr") {
     state.dashboardMode = dashboardMode;
     renderTeacherInvitations();
@@ -2994,8 +3062,11 @@ document.addEventListener("click", (event) => {
   const view = target.dataset.view || target.dataset.viewJump;
   if (view) {
     const returningToStudents = target.dataset.view === "wallet" && state.studentProfileId;
-    if (returningToStudents) state.studentProfileId = "";
-    setView(view);
+    if (returningToStudents) {
+      state.studentProfileId = "";
+      state.studentProfileOrigin = null;
+    }
+    setView(view, { push: view !== state.view || Boolean(returningToStudents) });
     if (returningToStudents) window.scrollTo({ top: 0, behavior: "auto" });
   }
 
@@ -3137,6 +3208,7 @@ document.addEventListener("click", (event) => {
 
   const removeId = target.dataset.remove;
   if (removeId) {
+    if (state.orderSavingStudentId === state.activeStudentId) return;
     state.cart.delete(removeId);
     saveCart();
     renderProducts();
@@ -3156,19 +3228,23 @@ document.addEventListener("click", (event) => {
     state.adminEntitySearch = "";
     renderAdminPanel();
     if (["history", "audit"].includes(adminTab)) void loadAdminHistory();
+    if (["products", "warehouses"].includes(adminTab)) void loadViewCatalog();
   }
 
   if ("retryAdminHistory" in target.dataset) {
     void loadAdminHistory(true);
   }
 
-  const studentRegistryStatusFilter = target.dataset.studentRegistryStatus;
-  if (["all", "active", "departed", "archived"].includes(studentRegistryStatusFilter)) {
-    state.studentRegistryStatusFilter = studentRegistryStatusFilter;
-    state.studentRegistryVisibleCount = STUDENT_REGISTRY_PAGE_SIZE;
+  if ("toggleStudentAccessPolicy" in target.dataset && canEditStudentAccessPolicy()) {
+    state.studentAccessPolicyOpen = !state.studentAccessPolicyOpen;
     renderStudentRegistry();
+    qs("[data-toggle-student-access-policy]")?.focus({ preventScroll: true });
   }
-
+  if ("toggleAccessConnectionFilters" in target.dataset) {
+    state.accessConnectionFiltersOpen = !state.accessConnectionFiltersOpen;
+    renderAdminPanel();
+    qs("[data-toggle-access-connection-filters]")?.focus({ preventScroll: true });
+  }
   if ("showMoreStudents" in target.dataset) {
     state.studentRegistryVisibleCount += STUDENT_REGISTRY_PAGE_SIZE;
     renderStudentRegistry();
@@ -3178,15 +3254,53 @@ document.addEventListener("click", (event) => {
     void loadAdminStudents(true);
   }
 
+  if ("studentBulkClose" in target.dataset && !state.studentBulkSaving) {
+    qs("#studentBulkDialog")?.close();
+  }
+  if ("studentChoiceList" in target.dataset) {
+    const select = target.closest(".student-choice-field")?.querySelector("select");
+    if (select) {
+      select.value = select.dataset.lastOption || "";
+      updateStudentProfileChoice(select);
+    }
+  }
+  if (canManageStudentRecords() && !state.studentBulkSaving) {
+    const bulkId = target.dataset.studentBulkId;
+    if ("studentBulkToggle" in target.dataset) {
+      state.studentRegistryBulkMode = !state.studentRegistryBulkMode;
+      state.studentRegistrySelection.clear();
+      if (state.studentRegistryBulkMode) state.studentCreateOpen = false;
+      renderStudentRegistry();
+      qs("[data-student-bulk-toggle]")?.focus({ preventScroll: true });
+    } else if (state.studentRegistryBulkMode && bulkId) {
+      const selection = state.studentRegistrySelection;
+      if (selection.has(bulkId)) selection.delete(bulkId);
+      else if (selection.size < MAX_STUDENT_BULK_SELECTION) selection.add(bulkId);
+      else {
+        showNotice("За раз можно изменить до 5000 учеников", "danger");
+        return;
+      }
+      renderStudentRegistry();
+      qs(`[data-student-bulk-id="${CSS.escape(bulkId)}"]`)?.focus({ preventScroll: true });
+    } else if (state.studentRegistryBulkMode && "studentBulkAll" in target.dataset) {
+      selectRegistryStudentsByFilter();
+    } else if (state.studentRegistryBulkMode && "studentBulkClear" in target.dataset) {
+      state.studentRegistrySelection.clear();
+      renderStudentRegistry();
+    } else if (state.studentRegistryBulkMode && "studentBulkEdit" in target.dataset) {
+      openStudentBulkEditor();
+    }
+  }
+
   const studentProfileId = target.dataset.openStudentProfile;
   if (target.dataset.profileTab) {
     const tab = target.dataset.profileTab;
     const page = target.closest(".student-profile-page");
-    const allowedTabs = canManageStudentRecords()
-      ? ["overview", "data", "access", "finance", "history"] : ["overview", "finance"];
-    if (page && canViewStudentProfiles() && allowedTabs.includes(tab)) {
+    if (page && canViewStudentProfiles() && page.querySelector(`.student-profile-tabs [data-profile-tab="${tab}"]`)) {
       state.studentProfileTab = tab;
-      if (tab === "history" && !auditFeed(`student:${state.studentProfileId}`).loaded) void loadAuditFeed(`student:${state.studentProfileId}`);
+      if (tab === "history" && canManageStudentRecords() && !auditFeed(`student:${state.studentProfileId}`).loaded) {
+        void loadAuditFeed(`student:${state.studentProfileId}`);
+      }
       page.querySelectorAll("[data-profile-panel]").forEach((section) => {
         section.hidden = section.dataset.profilePanel !== tab;
       });
@@ -3196,12 +3310,28 @@ document.addEventListener("click", (event) => {
     }
   }
   if (studentProfileId) {
-    void openAdminStudentProfile(studentProfileId);
+    void openAdminStudentProfile(studentProfileId, { trigger: target });
   }
 
   if ("closeStudentProfile" in target.dataset) {
-    state.studentProfileId = "";
-    renderStudentRegistry();
+    if (state.studentProfileOrigin?.usesBrowserHistory) window.history.back();
+    else void returnFromStudentProfile();
+  }
+  if ("undoRecentAccrual" in target.dataset) void undoAccrualBatch(recentAccrualReceipt());
+  if (target.dataset.crmPreviewFilter) {
+    state.crmPreviewFilter = target.dataset.crmPreviewFilter;
+    state.crmPreviewLimit = 40;
+    renderAdminPanel();
+  }
+  if ("crmPreviewCity" in target.dataset) {
+    const city = target.dataset.crmPreviewCity;
+    state.crmPreviewCity = state.crmPreviewCity === city ? null : city;
+    state.crmPreviewLimit = 40;
+    renderAdminPanel();
+  }
+  if ("crmPreviewMore" in target.dataset) {
+    state.crmPreviewLimit += 40;
+    renderAdminPanel();
   }
 
   const studentLedgerId = target.dataset.retryStudentLedger;
@@ -3221,16 +3351,16 @@ document.addEventListener("click", (event) => {
   }
 
   if ("clearAccessFreeze" in target.dataset) {
-    const from = qs("#studentAccessFreezeFrom");
-    const until = qs("#studentAccessFreezeUntil");
-    if (from) from.value = "";
-    if (until) until.value = "";
-    target.disabled = true;
+    const form = target.closest("[data-student-access-policy-form]");
+    if (form) {
+      form.elements.freeze_from.value = "";
+      form.elements.freeze_until.value = "";
+    }
   }
 
   if ("resetStudentRegistry" in target.dataset) {
     state.studentRegistrySearch = "";
-    state.studentRegistryStatusFilter = "all";
+    state.studentRegistryTeacherFilter = "";
     state.studentRegistryGroupFilter = "all";
     state.studentRegistryVisibleCount = STUDENT_REGISTRY_PAGE_SIZE;
     renderStudentRegistry();
@@ -3291,19 +3421,8 @@ document.addEventListener("click", (event) => {
     return;
   }
 
-  const opsJump = target.dataset.opsJump;
-  if (opsJump === "orders") {
-    state.orderStatusFilter = "all";
-    setView("orders");
-    renderOrders();
-  } else if (["inventory", "products", "warehouses"].includes(opsJump)) {
-    state.adminTab = opsJump === "inventory" ? "products" : opsJump;
-    setView("admin");
-    renderAdminPanel();
-  }
-
   const orderId = target.dataset.openOrder;
-  if (orderId) openOrderDetails(orderId);
+  if (orderId) openOrderDetails(orderId, { keepTenant: target.classList.contains("ops-row-action") });
 
   const orderActionId = target.dataset.orderActionId;
   if (target.dataset.issueDigitalOrder) {
@@ -3324,7 +3443,6 @@ document.addEventListener("click", (event) => {
   if (confirmCancelOrderId) {
     const reason = qs("#orderCancelReason")?.value || "";
     const customReason = qs("#orderCancelCustomReason")?.value.trim() || "";
-    const productId = qs("#orderCancelProduct")?.value || "";
     if (!reason) {
       showNotice("Выберите причину отмены", "danger");
       qs("#orderCancelReason")?.focus();
@@ -3335,16 +3453,7 @@ document.addEventListener("click", (event) => {
       qs("#orderCancelCustomReason")?.focus();
       return;
     }
-    if (reason === "Товар закончился" && !productId) {
-      showNotice("Выберите закончившийся товар", "danger");
-      qs("#orderCancelProduct")?.focus();
-      return;
-    }
-    updateOrderAction(confirmCancelOrderId, "cancel", {
-      reason,
-      customReason,
-      productId: reason === "Товар закончился" ? productId : "",
-    });
+    updateOrderAction(confirmCancelOrderId, "cancel", { reason, customReason });
   }
 
   const cancelOrderBackId = target.dataset.cancelOrderBack;
@@ -3511,10 +3620,6 @@ document.addEventListener("click", (event) => {
 
   if (target.id === "productImportButton") {
     importProductsFromFile();
-  }
-
-  if (target.id === "crmPreviewButton") {
-    importCrmStudents(true);
   }
 
   if (target.id === "crmImportButton") {
@@ -3762,12 +3867,7 @@ document.addEventListener("change", (event) => {
   if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement)) return;
 
   if (target.dataset.studentProfileChoice) {
-    const input = target.closest("label")?.querySelector("input");
-    if (!input) return;
-    const manual = target.value === "__manual__";
-    input.hidden = !manual;
-    if (manual) input.focus();
-    else input.value = target.value;
+    updateStudentProfileChoice(target);
     return;
   }
 
@@ -3859,19 +3959,26 @@ document.addEventListener("change", (event) => {
     state.crmImportFile = file;
     state.crmImportFileName = file?.name || "";
     state.crmImportPreview = null;
-    renderAdminPanel();
+    state.crmImportError = "";
+    if (file) void importCrmStudents(true);
+    else renderAdminPanel();
   }
 
   if (target.id === "crmStudentStatus") {
     state.crmStudentStatus = target.value;
     state.crmImportPreview = null;
-    renderAdminPanel();
+    state.crmImportError = "";
+    if (state.crmImportFile) void importCrmStudents(true);
+    else renderAdminPanel();
   }
 
   if (target.id === "studentGroupFilter") {
     state.studentGroupFilter = target.value;
     renderStudents();
+    renderTeacherGroupActions();
   }
+
+  if (target.id === "walletTypeFilter") renderLedger();
 
   if (target.id === "accrualGroupSelect") {
     state.accrualGroup = target.value;
@@ -3885,9 +3992,11 @@ document.addEventListener("change", (event) => {
 
   const accrualStudentId = target.dataset.accrualStudentCheck;
   if (accrualStudentId) {
+    const hadFocus = document.activeElement === target;
     if (target.checked) state.selectedAccrualStudents.add(accrualStudentId);
     else state.selectedAccrualStudents.delete(accrualStudentId);
     renderAccrual();
+    if (hadFocus) document.getElementById(`accrual-select-${accrualStudentId}`)?.focus({ preventScroll: true });
   }
 
   if (target.id === "productStatusFilter") {
@@ -3898,6 +4007,12 @@ document.addEventListener("change", (event) => {
     state.studentRegistryGroupFilter = target.value;
     state.studentRegistryVisibleCount = STUDENT_REGISTRY_PAGE_SIZE;
     renderStudentRegistry();
+  }
+  if (target.id === "studentRegistryTeacherFilter") {
+    state.studentRegistryTeacherFilter = target.value;
+    state.studentRegistryVisibleCount = STUDENT_REGISTRY_PAGE_SIZE;
+    renderStudentRegistry();
+    qs("#studentRegistryTeacherFilter")?.focus({ preventScroll: true });
   }
   if (target.id === "teacherQrGroupFilter") {
     state.teacherInvitationGroup = target.value;
@@ -4091,11 +4206,13 @@ document.addEventListener("input", (event) => {
     state.studentRegistrySearch = target.value;
     state.studentRegistryVisibleCount = STUDENT_REGISTRY_PAGE_SIZE;
     const cursor = target.selectionStart ?? target.value.length;
-    window.clearTimeout(adminSearchTimer);
-    adminSearchTimer = window.setTimeout(() => {
+    window.clearTimeout(studentRegistrySearchTimer);
+    studentRegistrySearchTimer = window.setTimeout(() => {
+      if (!isStaffStudentHistoryView() || state.studentProfileId) return;
+      const restoreFocus = document.activeElement?.id === "studentRegistrySearch";
       renderStudentRegistry();
       const input = qs("#studentRegistrySearch");
-      input?.focus();
+      if (restoreFocus) input?.focus({ preventScroll: true });
       input?.setSelectionRange(cursor, cursor);
     }, 120);
   }
@@ -4157,15 +4274,20 @@ qs("#showTenantCreateButton")?.addEventListener("click", () => setTenantCreateMo
 qs("#cancelTenantCreateButton")?.addEventListener("click", () => setTenantCreateMode(false));
 qs("#tenantCreateForm")?.addEventListener("submit", createTenantFromForm);
 document.addEventListener("submit", (event) => {
-  if (event.target?.id === "studentAccessPolicyForm") {
+  if (event.target?.matches("[data-student-access-policy-form]")) {
     void saveStudentAccessPolicy(event);
   } else if (event.target?.id === "studentCreateForm") {
     void createAdminStudent(event);
+  } else if (event.target?.id === "studentBulkEditForm") {
+    void saveStudentBulkEdit(event);
   } else if (event.target?.dataset?.studentProfileForm) {
     void updateAdminStudent(event);
   } else if (event.target?.dataset?.studentBalanceForm) {
     void updateAdminStudentBalance(event);
   }
+});
+qs("#studentBulkDialog")?.addEventListener("cancel", (event) => {
+  if (state.studentBulkSaving) event.preventDefault();
 });
 qs("#tenantDialog")?.addEventListener("click", (event) => {
   if (event.target === event.currentTarget) closeTenantDialog();
@@ -4196,48 +4318,35 @@ qs("#placeOrderButton").addEventListener("click", openCheckoutDialog);
 qs("#storeCartBar").addEventListener("click", () => setView("cart"));
 qs("#broadcastForm")?.addEventListener("submit", sendSchoolBroadcast);
 qs("#mobileMoreBackdrop")?.addEventListener("click", closeMobileMorePanel);
+qs("#workspaceRole")?.addEventListener("change", (event) => {
+  setRole(event.target.value);
+  setView("dashboard");
+});
+document.addEventListener("click", (event) => {
+  const trigger = event.target.closest("[data-start-staff-guide]");
+  if (!trigger) return;
+  const fromMore = qs("#mobileMorePanel")?.contains(trigger);
+  closeMobileMorePanel();
+  maybeShowStaffIntro({ manual: true, trigger: fromMore ? qs("#mobileMoreButton") : trigger });
+});
 async function init() {
   qs("#tenantTitle").textContent = tenantTitle();
   restorePreferences();
   applyDemoRole();
   qs("#inStockOnly").checked = state.inStockOnly;
-  const results = [];
-  results.push(
-    await Promise.resolve(loadSession()).then(
-      () => ({ status: "fulfilled" }),
-      (reason) => ({ status: "rejected", reason }),
-    ),
-  );
-  const sessionError = results.find((result) => result.status === "rejected");
-  if (sessionError && !apiContext.demoMode) {
-    state.hasAccess = false;
+  try {
+    await loadSession();
+  } catch (error) {
+    console.warn(error);
   }
-  if (
-    applyAccessGate(
-      sessionError
-        ? state.accessMessage || "Не удалось проверить доступ. Проверьте интернет и попробуйте ещё раз."
-        : state.accessMessage || "",
-    )
-  ) {
+  if (applyAccessGate(state.accessMessage || "")) {
     document.body.classList.remove("is-booting");
     return;
   }
-  results.push(
-    ...(await Promise.all([
-      loadHelpAccess().then(() => ({ status: "fulfilled" })),
-      Promise.resolve(loadCatalog()).then(
-        () => ({ status: "fulfilled" }),
-        (reason) => ({ status: "rejected", reason }),
-      ),
-      Promise.resolve(loadOpsSummary()).then(
-        () => ({ status: "fulfilled" }),
-        (reason) => ({ status: "rejected", reason }),
-      ),
-    ])),
-  );
-  results
-    .filter((result) => result.status === "rejected")
-    .forEach((result) => console.warn(result.reason));
+  if (state.view === "help") await loadHelpAccess();
+  else void loadHelpAccess().then(() => {
+    if (canAccessHelp() && !apiContext.demoMode) setRole(state.role);
+  });
 
   restoreFavorites();
   restoreBroadcastDraft();
@@ -4245,17 +4354,30 @@ async function init() {
   feedbackResumeNavigation();
   setRole(state.role);
   if (apiContext.demoMode || state.catalogLoaded) restoreCart();
-  await loadServerCart(state.activeStudentId);
-  await loadParentInvitations();
-  if (hasStudentQrCapabilities() && state.dashboardMode === "qr") {
-    await loadTeacherInvitations();
-  }
   setView(state.view);
   state.lastSyncAt = new Date();
   renderAll();
   renderSyncStatus();
   refreshIcons();
   document.body.classList.remove("is-booting");
+  if (!apiContext.demoMode) recordLaunchStage("interface_ready");
+  if (apiContext.orderLaunch && roleViews(state.role).includes("orders")) {
+    const orderId = apiContext.orderLaunch.startsWith("order_") ? apiContext.orderLaunch.slice(6) : "";
+    const order = orderId && ordersForCurrentRole().find((item) => item.backendId === orderId);
+    if (apiContext.orderLaunch === "orders_to_issue" && canSwitchOrderViews()) state.orderViewMode = "teacher";
+    if (apiContext.orderLaunch === "orders_to_issue" && isTeacherOrderView()) state.orderStatusFilter = "to_issue";
+    setView("orders");
+    renderOrders();
+    if (order) {
+      if (state.role === "parent" && order.studentId !== state.activeStudentId) setActiveStudent(order.studentId);
+      await openOrderDetails(orderId);
+    } else if (orderId) {
+      showNotice("Заказ недоступен для этого профиля", "danger");
+    }
+    maybeShowStaffIntro();
+    return;
+  }
+  maybeShowStaffIntro();
   if (queryParam("focus") === "qr" && state.role === "parent") {
     window.setTimeout(() => {
       qs("#parentInvitesPanel")?.scrollIntoView({
@@ -4264,14 +4386,24 @@ async function init() {
       });
     }, 80);
   }
-  if (
-    apiContext.productId &&
-    ["student", "parent"].includes(state.role) &&
-    productById(apiContext.productId)
-  ) {
+  if (apiContext.productId && ["student", "parent"].includes(state.role)) {
     setView("store");
-    openProductDialog(apiContext.productId);
+    await loadViewCatalog();
+    if (productById(apiContext.productId)) openProductDialog(apiContext.productId);
   }
 }
+
+window.addEventListener("popstate", (event) => {
+  const entry = event.state;
+  const target = entry?.studentProfile;
+  if (state.studentProfileId && state.studentProfileOrigin &&
+      (!target || target.id === state.studentProfileOrigin.profileId)) {
+    void returnFromStudentProfile();
+  } else if (target) {
+    void openAdminStudentProfile(target.id, { tenant: target.tenant, push: false, fromHistory: true });
+  } else {
+    setView(entry?.algoView || queryParam("view") || "dashboard");
+  }
+});
 
 init();

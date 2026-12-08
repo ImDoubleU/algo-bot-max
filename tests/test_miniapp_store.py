@@ -753,8 +753,8 @@ async def test_digital_product_issues_one_retained_code_and_is_idempotent(
     assert wallet is not None
     assert wallet.balance == 800
     assert await db_session.scalar(
-        select(StudentCartItem.id).where(StudentCartItem.student_id == student.id)
-    ) is None
+        select(StudentCartItem.quantity).where(StudentCartItem.student_id == student.id)
+    ) == 1
 
 
 async def manual_digital_order(db_session, *, quantity=1):
@@ -1335,9 +1335,25 @@ async def test_admin_assigns_order_warehouse_after_checkout(
     assert venue_inventory.reserved_quantity == 0
 
 
-async def test_cancel_order_releases_stock_and_refunds_wallet(db_session) -> None:
+@pytest.mark.parametrize("reason", ["Передумали", "Товар закончился"])
+async def test_cancel_order_releases_stock_and_refunds_wallet(db_session, reason) -> None:
     student = await seed_linked_student(db_session)
     product, inventory = await seed_product(db_session, student)
+    second_warehouse = Warehouse(
+        tenant_id=student.tenant_id,
+        slug="other-warehouse",
+        name="Другой склад",
+        warehouse_type=WarehouseType.COMMON,
+    )
+    db_session.add(second_warehouse)
+    await db_session.flush()
+    other_inventory = WarehouseInventory(
+        tenant_id=student.tenant_id,
+        warehouse_id=second_warehouse.id,
+        product_id=product.id,
+        available_quantity=7,
+    )
+    db_session.add(other_inventory)
     account = await db_session.scalar(select(MaxAccount).where(MaxAccount.max_user_id == 53364725))
     assert account is not None
     db_session.add(
@@ -1366,7 +1382,8 @@ async def test_cancel_order_releases_stock_and_refunds_wallet(db_session) -> Non
         payload=MiniAppOrderCancelCreate(
             max_user_id=53364725,
             tenant_slug="nizhniy-novgorod-partner-a",
-            reason="Передумали",
+            reason=reason,
+            out_of_stock_product_id=product.id if reason == "Товар закончился" else None,
         ),
         default_tenant_slug="nizhniy-novgorod-partner-a",
     )
@@ -1380,6 +1397,8 @@ async def test_cancel_order_releases_stock_and_refunds_wallet(db_session) -> Non
     assert wallet.balance == 1000
     assert inventory.reserved_quantity == 0
     assert inventory.available_quantity == 5
+    await db_session.refresh(other_inventory)
+    assert other_inventory.available_quantity == 7
     assert [entry.direction for entry in entries] == [
         LedgerDirection.DEBIT,
         LedgerDirection.REVERSAL,

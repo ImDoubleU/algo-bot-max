@@ -1,0 +1,314 @@
+.city-settings-grid {
+  padding: 0 18px 12px;
+  color: #221831;
+}
+
+.city-settings-scope {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 19px;
+  font-weight: 750;
+  min-height: 53px;
+  border-bottom: 1px solid #e8e1ef;
+}
+
+.city-settings-scope svg {
+  width: 18px;
+  height: 18px;
+  color: #6934bc;
+}
+
+.city-setting {
+  display: grid;
+  grid-template-columns: minmax(205px, 1fr) minmax(0, 3fr);
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid #e8e1ef;
+}
+
+.city-setting h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+.city-setting h3 svg,
+.city-setting-link svg {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  color: #6631ba;
+}
+
+.city-setting-status,
+.city-setting-error {
+  margin: 0;
+  color: #5e556b;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.city-setting-error {
+  margin-block-end: 8px;
+  color: #9c2d4d;
+}
+
+.city-setting-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 22px;
+  padding-top: 6px;
+}
+
+.city-setting-link {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 0;
+  color: inherit;
+  border: 0;
+  border-bottom: 1px solid #e8e1ef;
+  background: transparent;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+
+.city-setting-link:not(:disabled):hover {
+  background: #f7f3fd;
+  color: #6631ba;
+}
+
+.city-setting .bank-rate-form {
+  display: grid;
+  grid-template-columns: minmax(106px, 140px) max-content;
+  justify-content: start;
+  gap: 8px;
+}
+
+.city-setting form label > span:first-child,
+.city-setting .student-access-policy-actions .text-action {
+  font-size: 15px;
+}
+
+.city-setting form input,
+.city-setting form button.primary-action {
+  min-height: 43px;
+  font-size: 16px;
+}
+
+.city-setting .student-access-policy-form {
+  grid-template-columns: minmax(87px, 105px) repeat(2, minmax(130px, 164px)) max-content;
+  gap: 8px;
+}
+
+.city-setting .student-access-policy-form input {
+  min-width: 0;
+  width: 100%;
+}
+
+.staff-intro-target {
+  position: fixed;
+  z-index: 99;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.staff-intro-guide {
+  position: fixed;
+  z-index: 112;
+  inset: auto 22px 22px auto;
+  width: min(390px, calc(100vw - 32px));
+}
+
+.staff-intro-guide.staff-intro-welcome {
+  inset: 0;
+  width: auto;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: #1d142e55;
+}
+
+@media (min-width: 721px) {
+  .staff-intro-guide.staff-intro-guide-above {
+    top: 22px;
+    bottom: auto;
+  }
+
+  .staff-intro-guide.staff-intro-guide-left {
+    right: auto;
+    left: 22px;
+  }
+}
+
+.staff-intro-guide[hidden],
+.staff-intro-target[hidden] {
+  display: none;
+}
+
+.staff-intro-panel {
+  width: 100%;
+  max-width: 420px;
+  max-height: 75vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: #fff;
+  border: 1px solid #d5c6e9;
+  border-radius: 14px;
+  box-shadow: 0 14px 40px #27194232;
+}
+
+.staff-intro-heading,
+.staff-intro-buttons {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.staff-intro-heading h2 {
+  margin: 0;
+  font-size: 21px;
+  line-height: 1.2;
+}
+
+.staff-intro-heading h2:focus {
+  outline: none;
+}
+
+.staff-intro-heading .staff-intro-close {
+  flex: 0 0 38px;
+  width: 38px;
+  min-height: 38px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #e6deee;
+  border-radius: 8px;
+  background: #f7f3fa;
+  color: #38244f;
+  cursor: pointer;
+}
+
+.staff-intro-close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.staff-intro-progress {
+  display: block;
+  margin-block-end: 4px;
+  font-size: 14px;
+  font-weight: 650;
+  color: #6230a7;
+}
+
+.staff-intro-panel p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.staff-intro-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.staff-intro-body ul {
+  display: grid;
+  gap: 7px;
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.staff-intro-example {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 10px;
+  border: 1px solid #e8e1ef;
+  border-radius: 8px;
+}
+
+.staff-intro-panel .staff-intro-error {
+  color: #9c2d4d;
+}
+
+@media (max-width: 1120px) {
+  .city-setting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  body.staff-intro-scroll-room .content-area {
+    padding-bottom: calc(18px + var(--staff-intro-scroll-space, 0px));
+  }
+
+  .city-settings-grid {
+    padding: 0 12px 6px;
+  }
+
+  .city-setting-links {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .city-setting .student-access-policy-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .city-setting .student-access-policy-form > label {
+    grid-column: auto;
+  }
+
+  .city-setting .student-access-policy-form > :first-child {
+    grid-column: 1 / -1;
+    max-width: 116px;
+  }
+
+  .city-setting .student-access-policy-actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .city-setting .student-access-policy-actions .primary-action {
+    width: auto;
+  }
+
+  .staff-intro-guide:not(.staff-intro-welcome) {
+    inset: auto 8px calc(72px + env(safe-area-inset-bottom)) 8px;
+    width: auto;
+  }
+
+  .staff-intro-guide:not(.staff-intro-welcome) .staff-intro-panel {
+    max-width: none;
+    max-height: 48vh;
+    padding: 13px;
+  }
+
+  .staff-intro-guide.staff-intro-guide-example .staff-intro-panel {
+    max-height: 62vh;
+  }
+}

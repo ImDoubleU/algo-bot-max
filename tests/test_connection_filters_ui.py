@@ -41,6 +41,9 @@ def test_missing_connection_filters_include_students_without_any_links(
         assert page.locator("#accessStatusFilter").count() == 0
         assert page.locator("#accessRoleFilter").count() == 0
         assert ids() == {"both", "parent", "student", "none", "revoked", "multiple"}
+        mobile_filters = page.locator("[data-toggle-access-connection-filters]")
+        if mobile_filters.is_visible():
+            mobile_filters.click()
         page.locator('[data-access-connection-filter="parent"]').click()
         assert ids() == {"student", "none", "revoked"}
         assert page.locator('[data-access-connection-filter="parent"]').get_attribute(

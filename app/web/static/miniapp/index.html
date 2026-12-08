@@ -7,11 +7,12 @@
     <meta name="theme-color" content="#171326" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%235a2078'/%3E%3Ctext x='32' y='45' text-anchor='middle' font-family='Arial' font-size='42' font-weight='700' fill='white'%3EA%3C/text%3E%3C/svg%3E" />
     <title>Алгоритмика MAX</title>
-    <link rel="stylesheet" href="/miniapp/static/styles.css?v=0.92.14" />
-    <link rel="stylesheet" href="/miniapp/static/feedback-preview.css?v=0.92.1" />
+    <link rel="stylesheet" href="/miniapp/static/styles.css?v=20261208.1" />
+    <link rel="stylesheet" href="/miniapp/static/feedback-preview.css?v=0.92.33" />
     <link rel="stylesheet" href="/miniapp/static/support.css?v=0.92.1" />
     <link rel="stylesheet" href="/miniapp/static/pizza.css?v=0.92.1" />
-    <link rel="stylesheet" href="/miniapp/static/audit.css?v=0.92.1" />
+    <link rel="stylesheet" href="/miniapp/static/audit.css?v=20261208.1" />
+    <link rel="stylesheet" href="/miniapp/static/city-settings.css?v=0.92.30" />
     <link rel="stylesheet" href="/miniapp/static/connections.css?v=0.92.6" />
     <link rel="stylesheet" href="/miniapp/static/help.css?v=0.92.15" />
   </head>
@@ -36,6 +37,7 @@
           <a class="primary-action access-gate-action" href="https://max.ru/id525601030904_3_bot">Открыть бота</a>
           <button type="button" class="secondary-action access-gate-support" data-support-open><i data-lucide="circle-help" aria-hidden="true"></i><span>Сообщить о проблеме</span></button>
         </div>
+        <p id="accessAttempt" hidden></p>
       </section>
     </main>
 
@@ -98,6 +100,9 @@
             <button class="nav-button" data-view="help">
               <i data-lucide="circle-help"></i><span>Помощь</span>
             </button>
+            <button id="openStaffGuide" class="nav-button" type="button" data-start-staff-guide hidden>
+              <i data-lucide="book-open"></i><span>Гайд по кабинету</span>
+            </button>
           </nav>
         </aside>
 
@@ -106,11 +111,17 @@
             <div class="status-profile">
               <div class="status-profile-copy">
                 <p class="status-profile-label">Личный профиль</p>
-                <strong id="profileTitle">Алиса, ученик</strong>
-                <span id="statusTenantTitle" class="status-tenant" hidden></span>
-                <button id="editTeacherProfileButton" class="teacher-profile-edit" type="button" hidden>
-                  <i data-lucide="user-round-pen"></i><span>Изменить ФИО</span>
-                </button>
+                <div class="status-profile-name">
+                  <strong id="profileTitle">Алиса, ученик</strong>
+                  <button id="editTeacherProfileButton" class="teacher-profile-edit" type="button" title="Изменить ФИО" hidden>
+                    <span id="editableProfileName"></span><i data-lucide="user-round-pen" aria-hidden="true"></i>
+                  </button>
+                </div>
+                <div id="statusStaffMeta" class="status-staff-meta" hidden>
+                  <span id="statusRoleTitle"></span>
+                  <span id="statusTenantTitle" class="status-tenant"></span>
+                </div>
+                <select id="workspaceRole" class="workspace-role" aria-label="Выбрать кабинет" hidden></select>
               </div>
             </div>
             <div id="studentContext" class="status-context" hidden>
@@ -210,6 +221,7 @@
                       <option value="all">Все группы</option>
                     </select>
                   </div>
+                  <div id="teacherGroupActions" class="teacher-group-actions" hidden></div>
                   <div id="studentList" class="student-list">
                     <div class="initial-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
                   </div>
@@ -331,9 +343,9 @@
             <div class="section-heading">
               <div>
                 <p class="eyebrow">Оформление</p>
-                <h2 id="cartTitle">Корзина</h2>
+                <h2><span id="cartTitle">Корзина</span><span class="cart-title-mobile">Корзина</span></h2>
               </div>
-              <button class="secondary-action cart-back-action" type="button" data-view-jump="store">
+              <button class="secondary-action cart-back-action" type="button" data-view-jump="store" aria-label="В магазин">
                 <i data-lucide="arrow-left"></i><span>В магазин</span>
               </button>
             </div>
@@ -356,7 +368,9 @@
                   <strong><span id="cartAffordabilityValue">0</span> AC</strong>
                 </div>
               </div>
-              <button id="placeOrderButton" class="primary-action" type="button">Оформить заказ</button>
+              <button id="placeOrderButton" class="primary-action" type="button" aria-describedby="cartAffordability">
+                <span id="cartCheckoutLabel">Оформить заказ</span><span class="cart-checkout-mobile">Оформить</span>
+              </button>
             </div>
           </section>
 
@@ -393,6 +407,7 @@
                 <button class="secondary-action" type="button" data-view-jump="accrual">Начисления</button>
               </div>
               <div id="walletSummary" class="wallet-summary"></div>
+              <label class="wallet-type-filter">Тип операции<select id="walletTypeFilter"></select></label>
               <div id="ledgerList" class="ledger-list"></div>
             </div>
             <div id="staffStudentHistory" class="staff-student-history" hidden></div>
@@ -445,8 +460,7 @@
             <div class="accrual-page">
               <div class="accrual-page-head">
                 <div>
-                  <h2>Мои ученики</h2>
-                  <p>Начисление астрокоинов</p>
+                  <h2>Начисления</h2>
                 </div>
                 <div class="accrual-page-actions">
                   <span id="accrualResultCount" class="accrual-result-count"></span>
@@ -456,39 +470,36 @@
                 </div>
               </div>
 
+              <section id="recentAccrualReceipt" class="recent-accrual-receipt" aria-label="Последнее начисление" hidden></section>
               <div class="accrual-filters">
                 <label class="search-field-label">
                   <span>Поиск ученика</span>
                   <span class="search-field">
                     <i data-lucide="search"></i>
-                    <input id="accrualNameFilter" type="search" placeholder="Имя или фамилия" autocomplete="off" />
+                    <input id="accrualNameFilter" type="search" placeholder="Поиск" aria-label="Поиск ученика" autocomplete="off" />
                     <button id="clearAccrualSearch" class="search-clear" type="button" title="Очистить поиск" aria-label="Очистить поиск" hidden><i data-lucide="x"></i></button>
                   </span>
                 </label>
                 <label>
                   <span>Группа</span>
-                  <select id="accrualGroupSelect"></select>
+                  <select id="accrualGroupSelect" aria-label="Группа"></select>
                 </label>
               </div>
 
               <div class="accrual-bulk">
-                <div class="accrual-bulk-copy">
-                  <h3>Начислить выбранным</h3>
-                  <p>Отметьте учеников в списке ниже.</p>
-                </div>
                 <label>
                   <span>Причина и сумма</span>
-                  <select id="groupAccrualReason">
+                  <select id="groupAccrualReason" aria-label="Причина и сумма">
                     <option value="">Выберите причину</option>
                   </select>
                 </label>
                 <label id="customAccrualReasonField" hidden>
                   <span>Своя причина</span>
-                  <input id="customAccrualReason" type="text" maxlength="240" placeholder="За что начислить" />
+                  <input id="customAccrualReason" type="text" maxlength="240" aria-label="Своя причина" placeholder="За что начислить" />
                 </label>
                 <label id="customAccrualAmountField" hidden>
                   <span>Своя сумма</span>
-                  <input id="customAccrualAmount" type="number" min="1" max="10000" inputmode="numeric" placeholder="Количество AC" />
+                  <input id="customAccrualAmount" type="number" min="1" max="10000" inputmode="numeric" aria-label="Своя сумма" placeholder="Количество AC" />
                 </label>
                 <button class="primary-action" type="button" data-selected-accrual>
                   Начислить выбранным
@@ -504,13 +515,6 @@
                   </div>
                 </div>
                 <div id="accrualStudentList" class="accrual-card-list"></div>
-              </div>
-              <div id="accrualStickyAction" class="accrual-sticky-action" hidden>
-                <div>
-                  <strong id="accrualStickyCount">Выбран 1 ученик</strong>
-                  <span id="accrualStickyDetails">Выберите причину и сумму</span>
-                </div>
-                <button class="primary-action" type="button" data-selected-accrual>Начислить</button>
               </div>
             </div>
           </section>
@@ -776,13 +780,13 @@
             <div class="section-heading">
               <div>
                 <p id="adminRoleEyebrow" class="eyebrow">Админ</p>
-                <h2 id="adminViewTitle">Операционная сводка</h2>
+                <h2 id="adminViewTitle">Настройки города</h2>
               </div>
             </div>
 
             <div class="admin-tabs" role="tablist" aria-label="Админские разделы">
-              <button class="admin-tab is-active" type="button" data-admin-tab="summary">
-                <i data-lucide="chart-no-axes-combined"></i><span>Сводка</span>
+              <button class="admin-tab is-active" type="button" data-admin-tab="settings">
+                <i data-lucide="sliders-horizontal"></i><span>Настройки города</span>
               </button>
               <button class="admin-tab" type="button" data-admin-tab="staff">
                 <i data-lucide="users"></i><span>Сотрудники</span>
@@ -867,6 +871,21 @@
           </section>
         </section>
       </main>
+
+      <dialog id="studentBulkDialog" class="student-bulk-dialog" aria-labelledby="studentBulkTitle">
+        <form id="studentBulkEditForm">
+          <div class="student-bulk-dialog-heading">
+            <div><h2 id="studentBulkTitle">Изменить данные учеников</h2><p id="studentBulkCount"></p></div>
+            <button type="button" class="icon-button" data-student-bulk-close aria-label="Закрыть"><i data-lucide="x"></i></button>
+          </div>
+          <div id="studentBulkFields" class="student-profile-fields"></div>
+          <p id="studentBulkError" class="student-bulk-error" role="alert" hidden></p>
+          <div class="student-bulk-dialog-actions">
+            <button type="button" class="secondary-action" data-student-bulk-close>Отмена</button>
+            <button type="submit" class="primary-action">Сохранить</button>
+          </div>
+        </form>
+      </dialog>
 
       <div id="teacherProfileDialog" class="dialog-backdrop teacher-profile-backdrop" hidden>
         <section
@@ -984,8 +1003,10 @@
         >
           <div class="dialog-head">
             <div>
-              <p class="eyebrow">Карточка заказа</p>
-              <h2 id="orderDialogTitle">Заказ</h2>
+              <div class="order-dialog-heading">
+                <h2 id="orderDialogTitle">Заказ</h2>
+                <span id="orderDialogStatus" class="status-badge"></span>
+              </div>
             </div>
             <button
               id="closeOrderDialogButton"
@@ -1277,23 +1298,36 @@
         <img id="supportImageFull" alt="Фото к заявке" />
       </section>
     </div>
+    <svg id="staffIntroTarget" class="staff-intro-target" aria-hidden="true" hidden>
+      <defs>
+        <mask id="staffIntroMask" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+          <rect width="100%" height="100%" fill="white" />
+          <g id="staffIntroCutouts" fill="black"></g>
+        </mask>
+      </defs>
+      <rect width="100%" height="100%" fill="#191326" opacity=".64" mask="url(#staffIntroMask)" />
+      <g id="staffIntroOutlines" fill="none" stroke="#a87bef" stroke-width="2"></g>
+    </svg>
+    <aside id="staffIntroGuide" class="staff-intro-guide" aria-label="Обучение по кабинету" hidden></aside>
     <script src="https://st.max.ru/js/max-web-app.js"></script>
     <script src="/miniapp/static/assets/lucide.min.js?v=0.45.0"></script>
-    <script src="/miniapp/static/app-core.js?rev=0.92.10"></script>
-    <script src="/miniapp/static/app-shell.js?rev=0.92.16"></script>
-    <script src="/miniapp/static/app-store.js?v=0.92.11"></script>
-    <script src="/miniapp/static/app-admin.js?v=0.92.6"></script>
+    <script src="/miniapp/static/app-core.js?rev=20261208.1"></script>
+    <script src="/miniapp/static/app-shell.js?rev=20261208.1"></script>
+    <script src="/miniapp/static/app-store.js?v=20261208.1"></script>
+    <script src="/miniapp/static/app-admin.js?v=20261208.1"></script>
     <script src="/miniapp/static/app-connections-export.js?v=0.92.6"></script>
-    <script src="/miniapp/static/app-audit.js?v=0.92.1"></script>
+    <script src="/miniapp/static/app-audit.js?v=20261208.1"></script>
     <script src="/miniapp/static/app-communications.js?v=0.92.1"></script>
-    <script src="/miniapp/static/app-bank.js?v=0.92.1"></script>
+    <script src="/miniapp/static/app-bank.js?v=20261208.1"></script>
     <script src="/miniapp/static/app-help-media-catalog.js?v=0.92.16" data-local-help></script>
     <script src="/miniapp/static/app-help-guides.js?v=0.92.16"></script>
-    <script src="/miniapp/static/app-help.js?v=0.92.16" data-local-help></script>
+    <script src="/miniapp/static/app-help.js?v=20261208.1" data-local-help></script>
     <script src="/miniapp/static/app-feedback-model.js?v=20261123.1"></script>
-    <script src="/miniapp/static/app-feedback.js?v=0.92.1"></script>
+    <script src="/miniapp/static/app-feedback.js?v=0.92.33"></script>
     <script src="/miniapp/static/app-support.js?v=0.92.7"></script>
-    <script src="/miniapp/static/app-pizza.js?v=0.92.7"></script>
-    <script src="/miniapp/static/app.js?v=0.92.16"></script>
+    <script src="/miniapp/static/app-pizza.js?v=20261208.1"></script>
+    <script src="/miniapp/static/app-city-settings.js?v=0.92.27"></script>
+    <script src="/miniapp/static/app-staff-intro.js?v=20261208.1"></script>
+    <script src="/miniapp/static/app.js?v=20261208.1"></script>
   </body>
 </html>

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -318,6 +319,28 @@ class ProductCode(TimestampMixin, Base):
     product = relationship("Product", back_populates="digital_codes")
     order_item = relationship("OrderItem", back_populates="digital_codes")
     issued_to_student = relationship("Student")
+
+
+class OrderNotification(TimestampMixin, Base):
+    __tablename__ = "order_notifications"
+    __table_args__ = (
+        UniqueConstraint("order_id", "order_status", "event_key", "max_user_id"),
+        Index("ix_order_notifications_pending", "processed_at", "next_attempt_at"),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    order_status: Mapped[str] = mapped_column(String(32))
+    event_key: Mapped[str] = mapped_column(String(64), default="customer", server_default="customer")
+    max_user_id: Mapped[int] = mapped_column(BigInteger)
+    message: Mapped[str] = mapped_column(Text)
+    button_label: Mapped[str] = mapped_column(String(80))
+    attachment: Mapped[dict | None] = mapped_column(JSON)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(String(120))
 
 
 class OrderStatusHistory(TimestampMixin, Base):

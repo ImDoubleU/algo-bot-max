@@ -25,7 +25,10 @@ async def db_session():
     await engine.dispose()
 
 
-def _crm_workbook() -> bytes:
+def _crm_workbook(
+    *, group: str = "Группа НН", city: str = "Бор",
+    first_name: str | int = "Илья", birth_date: str | None = None,
+) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Сделки"
@@ -37,6 +40,7 @@ def _crm_workbook() -> bytes:
             "Фамилия ребенка из LMS",
             "Название группы LMS",
             "Город",
+            "Дата рождения",
         ]
     )
     sheet.append(
@@ -45,11 +49,11 @@ def _crm_workbook() -> bytes:
             "NN-1",
             "Анна",
             "Иванова",
-            "Группа НН",
+            group,
             "Н.Новгород, Н.Новгород",
         ]
     )
-    sheet.append([102, "BOR-1", "Илья", "Петров", "Группа Бор", "Бор"])
+    sheet.append([102, "BOR-1", first_name, "Петров", "Группа Бор", city, birth_date])
     output = BytesIO()
     workbook.save(output)
     workbook.close()
@@ -103,6 +107,9 @@ async def test_miniapp_crm_import_routes_rows_between_accessible_cities(db_sessi
     )
 
     assert preview.distinct_cities == 2
+    assert preview.can_import
+    assert [row.result for row in preview.preview_rows] == ["new", "new"]
+    assert (await db_session.scalars(select(Student))).all() == []
     assert {item.city_name: item.rows for item in preview.city_distribution} == {
         "Бор": 1,
         "Нижний Новгород": 1,
@@ -126,3 +133,31 @@ async def test_miniapp_crm_import_routes_rows_between_accessible_cities(db_sessi
         "Бор",
         "Нижний Новгород",
     }
+    checked = await import_miniapp_crm_students(
+        db_session, max_user_id=account.max_user_id, tenant_slug=nizhny_tenant.slug,
+        filename="next.xlsx", content=_crm_workbook(group="Другая группа"), sheet_name="Шаблон",
+        dry_run=True,
+    )
+    updated, unchanged = checked.preview_rows
+    assert updated.result == "updated"
+    assert [change.model_dump() for change in updated.changes] == [
+        {"field": "group_name", "before": "Группа НН", "after": "Другая группа"},
+    ]
+    assert unchanged.result == "unchanged"
+    assert {student.group_name for student in students} == {"Группа НН", "Группа Бор"}
+    invalid = await import_miniapp_crm_students(
+        db_session, max_user_id=account.max_user_id, tenant_slug=nizhny_tenant.slug,
+        filename="invalid.xlsx",
+        content=_crm_workbook(city="Нет такого города", first_name=123, birth_date="вчера"),
+        sheet_name="Шаблон", dry_run=True,
+    )
+    assert not invalid.can_import
+    assert [row.result for row in invalid.preview_rows] == ["unchanged", "error"]
+    assert invalid.preview_rows[1].row_number == 3
+    issues = {error.cell: error for error in invalid.preview_rows[1].errors}
+    assert {cell: error.field for cell, error in issues.items()} == {
+        "C3": "first_name", "F3": "city", "G3": "birth_date",
+    }
+    assert "текст" in issues["C3"].message
+    assert "Неизвестный город" in issues["F3"].message
+    assert "ДД.ММ.ГГГГ" in issues["G3"].message

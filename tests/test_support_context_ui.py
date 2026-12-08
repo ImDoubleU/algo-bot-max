@@ -78,8 +78,12 @@ def test_ticket_user_details_and_navigation_are_clear_and_fit_screen(binding_bro
     screenshot = Path(".deploy_tmp")
     screenshot.mkdir(exist_ok=True)
     page.screenshot(path=str(screenshot / f"ticket-context-{width}.png"), full_page=True)
-    page.evaluate("openAdminStudentProfile = async id => { window.openedStudent = id }; "
-                  "switchTenant = async slug => { window.openedTenant = slug }")
+    page.evaluate("""() => {
+        openAdminStudentProfile = async (id, { tenant }) => {
+            window.openedStudent = id;
+            window.openedTenant = tenant;
+        };
+    }""")
     page.locator("[data-audit-student]").click()
     page.wait_for_function("window.openedStudent === 'student-uuid'")
     assert page.evaluate("window.openedTenant") == "test-city"

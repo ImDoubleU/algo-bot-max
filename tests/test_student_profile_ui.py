@@ -26,18 +26,21 @@ def test_staff_can_open_student_finances(feedback_browser, width, role, tmp_path
         assert card.is_enabled()
         card.click()
         assert page.locator(".student-profile-page").is_visible()
+        assert page.locator(".student-profile-tabs button").all_text_contents() == [
+            "Обзор", "Данные", "Связи", "Астрокоины", "История",
+        ]
         if role == "admin":
             assert page.locator("[data-student-profile-form]").count() == 1
             assert page.locator("[data-student-balance-form]").count() == 1
-            page.locator('.student-profile-tabs [data-profile-tab="finance"]').click()
         else:
-            assert page.locator(".student-profile-tabs button").all_text_contents() == [
-                "Обзор", "Астрокоины",
-            ]
             assert page.locator("[data-student-profile-form]").count() == 0
             assert page.locator("[data-student-balance-form]").count() == 0
-            assert page.locator('[data-profile-tab="data"]').count() == 0
-            assert page.locator('[data-profile-panel="history"]').count() == 0
+            page.locator('.student-profile-tabs [data-profile-tab="data"]').click()
+            assert page.locator('[data-profile-panel="data"]').is_visible()
+            page.locator('.student-profile-tabs [data-profile-tab="history"]').click()
+            assert page.locator(".student-history").is_visible()
+            assert page.locator("#studentActionTimeline").count() == 0
+        page.locator('.student-profile-tabs [data-profile-tab="finance"]').click()
         assert page.locator(".student-ledger-history").is_visible()
         assert page.locator(".student-ledger-entry").count() > 0
         assert page.locator(".student-bank-history").is_visible()

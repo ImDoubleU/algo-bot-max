@@ -27,7 +27,9 @@ def test_all_four_vehicle_cards_have_large_finite_art_and_no_overflow(arcade, wi
         page.wait_for_function("[...document.querySelectorAll('.hill-rendered-car')].every(n=>n.dataset.paintReady==='true')")
         assert art.bounding_box()["width"] >= 190
         assert art.locator("image").get_attribute("href").startswith("data:image/")
-        assert "NaN" not in art.inner_html()
+        assert art.evaluate("""svg => [...svg.querySelectorAll("*")].every(node =>
+            [...node.attributes].every(attribute =>
+                attribute.localName === "href" || !/\b(?:NaN|Infinity)\b/.test(attribute.value)))""")
         assert card.evaluate("n=>n.scrollWidth<=n.clientWidth")
         assert card.locator("button").bounding_box()["height"] >= 44
     for button in page.locator(".hill-car-colors button").all():

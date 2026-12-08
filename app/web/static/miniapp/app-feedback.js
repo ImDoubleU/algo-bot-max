@@ -4,7 +4,7 @@ const feedbackState = {
   tab: "groups", contextKey: "", legacyStorageKey: "", catalog: null, loading: false, scheduleSaving: false, error: "", restored: false,
   group: "", rowId: "", course: "", lesson: 1, date: feedbackToday(), offset: 0,
   customTopic: "", mode: "group", repeat: false, coins: true, absent: [], extraAbsent: "",
-  text: "", generated: null, edited: false, stale: false,
+  text: "", generated: null, edited: false, stale: false, mobileResult: false,
   schedules: Object.create(null), serverVersions: Object.create(null), editor: null, editorDirty: false,
   messages: Object.create(null),
   editorUndo: null, groupSearch: "", ui: {}, series: null, restoringUi: false,
@@ -76,7 +76,8 @@ function feedbackPersist() {
   }
 }
 
-const feedbackWorkspaceKeys = ["tab", "group", "rowId", "course", "lesson", "date", "offset", "mode", "repeat", "coins", "absent", "extraAbsent", "text", "generated", "edited", "stale", "editor", "editorDirty", "editorUndo", "series", "customTopic"];
+const feedbackWorkspaceKeys = ["tab", "group", "rowId", "course", "lesson", "date", "offset", "mode", "repeat", "coins", "absent", "extraAbsent", "text", "generated", "edited", "stale", "mobileResult", "editor", "editorDirty", "editorUndo", "series", "customTopic"];
+const feedbackMobileLayout = window.matchMedia("(max-width: 640px)");
 
 function feedbackContextStorageKey() {
   return `algo-max-feedback-preview-v2:${apiContext.tenantSlug || "demo"}:${apiContext.maxUserId || apiContext.demoRole || "teacher"}`;
@@ -88,6 +89,7 @@ function feedbackCaptureUi() {
     ...feedbackState.ui, scrollY: window.scrollY,
     scheduleOpen: Boolean(qs(".feedback-schedule-settings")?.open),
     seriesOpen: Boolean(qs(".feedback-series-settings")?.open),
+    messageSettingsOpen: qs(".feedback-message-settings")?.open ?? feedbackState.ui.messageSettingsOpen,
     weeksScroll: qs(".feedback-weeks")?.scrollLeft || 0,
     groupsScroll: qs(".feedback-group-grid")?.scrollLeft || 0,
     tableScroll: qs(".feedback-schedule-table-wrap")?.scrollTop || 0,
@@ -150,7 +152,7 @@ function feedbackRestoreWorkspace(saved, groups) {
       repeat: saved.tab === "groups" && Boolean(feedbackState.repeat), absent: Array.isArray(saved.absent) ? saved.absent.filter((name) => typeof name === "string").slice(0, 100) : [],
       extraAbsent: typeof saved.extraAbsent === "string" ? saved.extraAbsent.slice(0, 2000) : "",
       text: typeof saved.text === "string" ? saved.text.slice(0, 20000) : "",
-      edited: Boolean(saved.edited), stale: Boolean(saved.stale) });
+      edited: Boolean(saved.edited), stale: Boolean(saved.stale), mobileResult: Boolean(saved.mobileResult && saved.text) });
     if (saved.generated) {
       feedbackValidateMessage(saved.generated, feedbackState.catalog);
       feedbackState.generated = structuredClone(saved.generated);
@@ -169,7 +171,11 @@ function feedbackRestoreWorkspace(saved, groups) {
     feedbackState.series = saved.series && typeof saved.series === "object" ? structuredClone(saved.series) : null;
     const ui = saved.ui || {};
     feedbackState.ui = Object.fromEntries(["scrollY", "weeksScroll", "groupsScroll", "tableScroll", "tableScrollX", "textScroll", "selectionStart", "selectionEnd"].map((key) => [key, Math.max(0, Math.min(Number(ui[key]) || 0, 1000000))]));
-    Object.assign(feedbackState.ui, { scheduleOpen: Boolean(ui.scheduleOpen), seriesOpen: Boolean(ui.seriesOpen) });
+    Object.assign(feedbackState.ui, {
+      scheduleOpen: Boolean(ui.scheduleOpen),
+      seriesOpen: Boolean(ui.seriesOpen),
+      messageSettingsOpen: Boolean(ui.messageSettingsOpen),
+    });
     feedbackState.restoringUi = true;
   } catch { /* A stale course or malformed snapshot cannot prevent opening feedback. */ }
 }
@@ -178,6 +184,7 @@ function feedbackRestoreUi() {
   const ui = feedbackState.ui;
   if (qs(".feedback-schedule-settings")) qs(".feedback-schedule-settings").open = Boolean(ui.scheduleOpen);
   if (qs(".feedback-series-settings")) qs(".feedback-series-settings").open = Boolean(ui.seriesOpen);
+  if (qs(".feedback-message-settings")) qs(".feedback-message-settings").open = Boolean(ui.messageSettingsOpen);
   const series = qs("#feedbackSeriesForm");
   if (series && feedbackState.series) {
     for (const key of ["startDate", "firstLesson", "firstNumber", "count", "interval", "pattern"]) {
@@ -289,7 +296,7 @@ function feedbackSelectGroup(group, rowId = "") {
     group, rowId: row?.id || "", course: schedule.course, lesson: row?.lesson == null ? null : Number(row.lesson), date: row?.date || feedbackToday(),
     customTopic: row?.lesson == null ? row?.topic || "" : "",
     offset: Number(row?.number || 1) - Number(row?.lesson), mode: custom ? schedule.mode : "group", absent: [], extraAbsent: "",
-    repeat: row?.repeat || false, coins: !custom, text: "", generated: null, edited: false, stale: false,
+    repeat: row?.repeat || false, coins: !custom, text: "", generated: null, edited: false, stale: false, mobileResult: false,
     editor: structuredClone(schedule), editorDirty: false, editorUndo: null, series: null,
   });
   const cached = feedbackState.messages[`${group}::${row?.id}`];
@@ -317,7 +324,7 @@ async function renderFeedback() {
     feedbackStorageKey = key;
     Object.assign(feedbackState, { contextKey: key, legacyStorageKey: legacy, catalog: null,
       schedules: Object.create(null), serverVersions: Object.create(null), messages: Object.create(null),
-      group: "", rowId: "", text: "", generated: null, edited: false,
+      group: "", rowId: "", text: "", generated: null, edited: false, mobileResult: false,
       editor: null, customTopic: "", editorDirty: false, editorUndo: null, restored: false, ui: {}, series: null, restoringUi: false, tab: "groups" });
   }
   const root = qs("#feedbackWorkspace");
@@ -369,6 +376,9 @@ async function renderFeedback() {
   if (feedbackState.tab === "groups" && !groups.includes(feedbackState.group)) {
     if (groups[0]) feedbackSelectGroup(groups[0]);
   }
+  const compact = feedbackMobileLayout.matches;
+  const byGroup = feedbackState.tab === "groups";
+  const nextGroup = byGroup ? groups[groups.indexOf(feedbackState.group) + 1] : "";
   root.innerHTML = `
     <div class="feedback-tabs" role="tablist" aria-label="Обратная связь">
       ${[["groups", "По группам", "users"], ["manual", "Создать вручную", "square-pen"]]
@@ -377,11 +387,11 @@ async function renderFeedback() {
           <i data-lucide="${icon}"></i>${label}</button>`).join("")}
     </div>
     <div id="feedbackTabPanel" role="tabpanel" aria-labelledby="feedbackTab-${feedbackState.tab}">
-      ${feedbackState.tab === "groups" ? feedbackGroupMarkup(groups) : ""}
-      <div class="feedback-workspace-grid">
+      ${byGroup ? feedbackGroupMarkup(groups) : ""}
+      <div class="feedback-workspace-grid ${feedbackState.mobileResult ? "has-mobile-result" : ""}">
         <form id="feedbackComposeForm" class="feedback-compose-card" novalidate>
           <div class="feedback-card-heading"><span class="feedback-step">1</span><div><h2>Настройки</h2></div></div>
-          ${feedbackFormMarkup()}
+          ${feedbackFormMarkup(compact && byGroup)}
           <button class="primary-action feedback-generate" type="submit" ${!feedbackState.course || (feedbackState.tab === "groups" && !feedbackState.group) ? "hidden disabled" : ""}><i data-lucide="sparkles"></i>${feedbackState.lesson === null ? "Подготовить шаблон" : "Подготовить сообщение"}</button>
         </form>
         <section class="feedback-output-card" aria-label="Обратная связь">
@@ -390,7 +400,11 @@ async function renderFeedback() {
           <p class="feedback-stale-note" ${feedbackState.stale ? "" : "hidden"}>Параметры изменены. Обновите сообщение.</p>
           <label class="feedback-editor-label" for="feedbackText">Текст сообщения</label>
           <textarea id="feedbackText" class="feedback-text" maxlength="20000" placeholder="Сообщение о занятии" ${feedbackState.generated || (feedbackState.rowId && feedbackState.lesson === null) ? "" : "disabled"}>${escapeHtml(feedbackState.text)}</textarea>
-          <div class="feedback-output-actions"><button class="primary-action" data-feedback-copy type="button" ${feedbackState.text.trim() && !feedbackState.stale ? "" : "disabled"}><i data-lucide="copy"></i>Скопировать</button></div>
+          <div class="feedback-output-actions">
+            <button class="primary-action" data-feedback-copy type="button" ${feedbackState.text.trim() && !feedbackState.stale ? "" : "disabled"}><i data-lucide="copy"></i>Скопировать</button>
+            <button class="secondary-action feedback-mobile-action" data-feedback-new type="button">Сформировать новое</button>
+            ${nextGroup ? `<button class="secondary-action feedback-mobile-action" data-feedback-group="${escapeHtml(nextGroup)}" type="button">Следующая группа <i data-lucide="arrow-right"></i></button>` : ""}
+          </div>
         </section>
       </div>
     </div>${feedbackGroupDialogMarkup()}`;
@@ -413,7 +427,15 @@ function feedbackGroupMarkup(groups) {
   if (!groups.length) return `${toolbar}<div class="empty-state compact-empty">Добавьте свою группу или выберите «Создать вручную».</div>`;
   const schedule = feedbackSchedule(feedbackState.group);
   const rows = schedule.rows.filter((row) => !row.skipped);
-  const grid = `${toolbar}<div class="feedback-group-grid">${groups.map((group) => {
+  const mobileGroups = `<div class="feedback-mobile-groups">
+    <label for="feedbackGroupSelect">Мои группы</label>
+    <select id="feedbackGroupSelect">
+      ${groups.map((group) => `<option value="${escapeHtml(group)}" ${group === feedbackState.group ? "selected" : ""}>${escapeHtml(group)}</option>`).join("")}
+    </select>
+    ${schedule.course ? `<button class="icon-button" type="button" data-feedback-schedule-toggle aria-controls="feedbackScheduleSettings" aria-expanded="${Boolean(feedbackState.ui.scheduleOpen)}" aria-label="Редактировать расписание" title="Редактировать расписание"><i data-lucide="calendar-days"></i></button>` : ""}
+    <button class="icon-button" type="button" data-feedback-add-group aria-label="Добавить группу" title="Добавить группу"><i data-lucide="plus"></i></button>
+  </div>`;
+  const grid = `${mobileGroups}${toolbar}<div class="feedback-group-grid">${groups.map((group) => {
     const config = feedbackSchedule(group);
     const count = feedbackGroupStudents(group).length;
     return `<button type="button" class="feedback-group-card ${group === feedbackState.group ? "is-active" : ""}" data-feedback-group="${escapeHtml(group)}">
@@ -423,21 +445,35 @@ function feedbackGroupMarkup(groups) {
     <label>Курс группы<select name="course" required>${feedbackCourseOptions("")}</select></label>
     <label>Дата первого занятия<input name="firstDate" type="date" value="${feedbackToday()}" required min="2000-01-01" max="2100-12-31"></label>
     <button class="primary-action" type="submit">Назначить курс</button></form>`;
-  const selected = rows.find((row) => row.id === feedbackState.rowId);
-  const index = rows.indexOf(selected);
+  const selected = rows.find((row) => row.id === feedbackState.rowId) || rows[0];
+  const lessonTopic = (row) => `${feedbackRowTopic(schedule.course, row)}${row.repeat ? " (повтор)" : ""}`;
   return `${grid}
+    ${feedbackScheduleSettingsMarkup()}
     <div class="feedback-week-heading"><h2>Занятия группы</h2><button class="text-action" type="button" data-feedback-current>К актуальному</button></div>
-    <div class="feedback-lesson-picker"><button class="icon-button" type="button" data-feedback-step-row="${escapeHtml(rows[index - 1]?.id || "")}" ${index <= 0 ? "disabled" : ""} aria-label="Предыдущее занятие"><i data-lucide="chevron-left"></i></button>
-      <label>Занятие<select id="feedbackActiveLesson" aria-label="Выбрать занятие">${rows.map((row) => `<option value="${escapeHtml(row.id)}" ${row.id === selected?.id ? "selected" : ""}>№${row.number} · ${feedbackDateLabel(row.date)} — ${escapeHtml(feedbackRowTopic(schedule.course, row))}${row.repeat ? " · Повторение" : ""}</option>`).join("")}</select></label>
-      <button class="icon-button" type="button" data-feedback-step-row="${escapeHtml(rows[index + 1]?.id || "")}" ${index >= rows.length - 1 ? "disabled" : ""} aria-label="Следующее занятие"><i data-lucide="chevron-right"></i></button></div>
+    <div class="feedback-lesson-picker">
+      <div class="feedback-lesson-field">
+        <div class="feedback-lesson-label" aria-hidden="true">
+          ${selected ? `<span class="feedback-lesson-number">№${escapeHtml(selected.number)} ·</span>
+            <span class="feedback-lesson-topic-value">${escapeHtml(lessonTopic(selected))}</span>` : "Нет занятий"}
+        </div>
+        <i data-lucide="chevron-down" aria-hidden="true"></i>
+        <select id="feedbackActiveLesson" aria-label="Занятие" ${selected ? "" : "disabled"}>
+          ${selected ? rows.map((row) => `<option value="${escapeHtml(row.id)}" ${row.id === selected.id ? "selected" : ""}>${escapeHtml(`№${row.number} · ${lessonTopic(row)}`)}</option>`).join("") : "<option>Нет занятий</option>"}
+        </select>
+      </div>
+      ${selected ? `<p class="feedback-lesson-date">${escapeHtml(feedbackDateLabel(selected.date))}</p>` : ""}
+    </div>
     <div class="feedback-weeks">${rows.map((row) => {
       return `<button type="button" data-feedback-row="${escapeHtml(row.id)}" class="${row.id === feedbackState.rowId ? "is-active" : ""} ${row.skipped ? "is-skipped" : ""}">
         <small>${feedbackDateLabel(row.date)}</small><strong>Занятие ${row.number}</strong>
         <span class="feedback-lesson-topic">${escapeHtml(feedbackRowTopic(schedule.course, row))}</span>
         ${row.repeat ? '<span class="feedback-repeat-badge">Повторение</span>' : ""}
         </button>`;
-    }).join("")}</div>
-    <details class="feedback-schedule-settings"><summary><i data-lucide="calendar-days"></i><span>Расписание: уроки и даты</span><i class="feedback-settings-chevron" data-lucide="chevron-down"></i></summary>
+    }).join("")}</div>`;
+}
+
+function feedbackScheduleSettingsMarkup() {
+  return `<details id="feedbackScheduleSettings" class="feedback-schedule-settings"><summary><i data-lucide="calendar-days"></i><span>Редактировать расписание</span><i class="feedback-settings-chevron" data-lucide="chevron-down"></i></summary>
       <div id="feedbackScheduleEditor">${feedbackScheduleEditorMarkup()}</div>
     </details>`;
 }
@@ -539,17 +575,18 @@ function feedbackRedrawEditor() {
   feedbackPersist();
 }
 
-function feedbackFormMarkup() {
+function feedbackFormMarkup(compact = false) {
   if (!feedbackState.course || (feedbackState.tab === "groups" && !feedbackState.group)) return "";
   const lesson = feedbackState.catalog[feedbackState.course]?.[feedbackState.lesson - 1];
   const groupStudents = feedbackState.group ? feedbackGroupStudents() : [];
-  return `<label>Курс<select name="course" id="feedbackCourse">${feedbackCourseOptions(feedbackState.course)}</select></label>
+  const details = `<label>Курс<select name="course" id="feedbackCourse">${feedbackCourseOptions(feedbackState.course)}</select></label>
     <div class="feedback-fields-two"><label>Материал курса<select name="lesson" id="feedbackLesson">${feedbackLessonOptions(feedbackState.course, feedbackState.lesson)}</select></label>
       <label>Дата занятия<input type="date" name="date" min="2000-01-01" max="2100-12-31" value="${feedbackState.date}" required></label></div>
-    ${lesson ? `<div class="feedback-material"><span><i data-lucide="book-open"></i>Из материалов курса</span><p>${escapeHtml((lesson.educational_results || "").slice(0, 200))}${(lesson.educational_results || "").length > 200 ? "…" : ""}</p></div>` : ""}
-    <div class="feedback-attendance"><h3>Кого не было на занятии?</h3>
+    ${lesson ? `<div class="feedback-material"><span><i data-lucide="book-open"></i>Из материалов курса</span><p>${escapeHtml((lesson.educational_results || "").slice(0, 200))}${(lesson.educational_results || "").length > 200 ? "…" : ""}</p></div>` : ""}`;
+  const attendance = `<div class="feedback-attendance"><h3>Кого не было на занятии?</h3>
       <div class="feedback-student-chips">${groupStudents.map((student) => `<label><input type="checkbox" name="absent" value="${escapeHtml(student.name)}" ${feedbackState.absent.includes(student.name) ? "checked" : ""}><span>${escapeHtml(student.name)}<i data-lucide="check"></i></span></label>`).join("")}</div>
-      <label class="feedback-add-names">${groupStudents.length ? "Другие имена" : "Отсутствующие ученики"}<input name="extraAbsent" maxlength="2000" value="${escapeHtml(feedbackState.extraAbsent)}" placeholder="Имена через запятую"></label></div>
+      <label class="feedback-add-names">${groupStudents.length ? "Другие имена" : "Отсутствующие ученики"}<input name="extraAbsent" maxlength="2000" value="${escapeHtml(feedbackState.extraAbsent)}" placeholder="Имена через запятую"></label></div>`;
+  return `${compact ? `${attendance}<details class="feedback-message-settings"><summary>Курс, тема и дата</summary>${details}</details>` : `${details}${attendance}`}
     ${feedbackState.repeat ? '<p class="feedback-repeat-note"><span class="feedback-repeat-badge">Повторение</span></p>' : ""}
     ${feedbackState.tab === "manual" ? `<label class="feedback-checkbox"><input type="checkbox" name="coins" ${feedbackState.coins ? "checked" : ""}><span><strong>Астрокоины</strong></span></label>` : ""}
     `;
@@ -653,6 +690,16 @@ async function feedbackCanLeaveEditor() {
   return requestConfirmation({ title: "Выйти без сохранения расписания?", message: "Изменения дат и уроков ещё не сохранены.", confirmLabel: "Выйти без сохранения", cancelLabel: "Продолжить настройку", destructive: true });
 }
 
+async function feedbackChangeGroup(group) {
+  if (!await feedbackCanLeaveEditor()) return false;
+  feedbackReadForm();
+  feedbackSelectGroup(group);
+  const schedule = qs(".feedback-schedule-settings");
+  if (schedule && feedbackMobileLayout.matches) schedule.open = false;
+  await renderFeedback();
+  return true;
+}
+
 document.addEventListener("submit", async (event) => {
   if (!canAccessFeedback() || !event.target.id.startsWith("feedback")) return;
   event.preventDefault();
@@ -682,9 +729,10 @@ document.addEventListener("submit", async (event) => {
       if (row?.skipped) throw new Error("Занятие отмечено отменённым. Сначала измените отметку в расписании.");
       if (feedbackState.edited && !await requestConfirmation({ title: "Подготовить текст заново?", message: "Ручные правки в текущем сообщении будут заменены текстом по материалам урока.", confirmLabel: "Подготовить заново", cancelLabel: "Оставить правки" })) return;
       feedbackGenerate();
+      feedbackState.mobileResult = feedbackMobileLayout.matches;
       await renderFeedback();
-      if (window.matchMedia("(max-width: 900px)").matches) qs(".feedback-output-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      showNotice("Сообщение подготовлено. Проверьте текст перед копированием.");
+      if (window.matchMedia("(max-width: 900px)").matches) qs(".feedback-output-card")?.scrollIntoView({ block: "start" });
+      if (feedbackState.mobileResult) qs("[data-feedback-copy]")?.focus({ preventScroll: true });
     } else if (event.target.id === "feedbackScheduleForm") {
       if (!event.target.reportValidity()) return;
       const schedule = feedbackCaptureSchedule();
@@ -725,6 +773,10 @@ document.addEventListener("submit", async (event) => {
 
 document.addEventListener("change", async (event) => {
   if (!canAccessFeedback() || feedbackState.scheduleSaving) return;
+  if (event.target.id === "feedbackGroupSelect") {
+    if (!await feedbackChangeGroup(event.target.value)) event.target.value = feedbackState.group;
+    return;
+  }
   if (event.target.id === "feedbackActiveLesson") {
     if (!await feedbackCanLeaveEditor()) { await renderFeedback(); return; }
     feedbackReadForm(); feedbackSelectGroup(feedbackState.group, event.target.value); await renderFeedback(); return;
@@ -803,7 +855,21 @@ document.addEventListener("click", async (event) => {
   const button = event.target.closest("button"); if (!button) return;
   const data = button.dataset;
   try {
-    if (data.feedbackTab || data.feedbackGroup || data.feedbackRow || data.feedbackStepRow) {
+    if (data.feedbackGroup) {
+      if (await feedbackChangeGroup(data.feedbackGroup) && button.classList.contains("feedback-mobile-action")) {
+        const groupSelect = qs("#feedbackGroupSelect");
+        groupSelect?.focus({ preventScroll: true });
+        groupSelect?.scrollIntoView({ block: "center" });
+      }
+    } else if ("feedbackScheduleToggle" in data) {
+      const schedule = qs("#feedbackScheduleSettings");
+      schedule.open = !schedule.open;
+    } else if ("feedbackNew" in data) {
+      feedbackState.mobileResult = false;
+      await renderFeedback();
+      qs(".feedback-generate")?.focus({ preventScroll: true });
+      qs(".feedback-compose-card")?.scrollIntoView({ block: "start" });
+    } else if (data.feedbackTab || data.feedbackRow) {
       if (!await feedbackCanLeaveEditor()) return;
       if (data.feedbackTab && data.feedbackTab !== "manual" && feedbackState.tab === "manual"
         && feedbackState.edited && feedbackState.text.trim()
@@ -816,14 +882,14 @@ document.addEventListener("click", async (event) => {
       feedbackRememberMessage();
       if (data.feedbackTab) {
         feedbackState.tab = data.feedbackTab;
+        feedbackState.mobileResult = false;
         if (data.feedbackTab === "manual") {
           feedbackState.repeat = false;
           feedbackState.group = ""; feedbackState.rowId = ""; feedbackState.customTopic = ""; feedbackState.lesson ||= 1; feedbackState.offset = 0; feedbackState.editorDirty = false;
           feedbackState.course ||= Object.keys(feedbackState.catalog)[0];
           if (feedbackState.generated?.group) { feedbackState.text = ""; feedbackState.generated = null; feedbackState.edited = false; }
         }
-      } else if (data.feedbackGroup) feedbackSelectGroup(data.feedbackGroup);
-      else if (data.feedbackRow || data.feedbackStepRow) feedbackSelectGroup(feedbackState.group, data.feedbackRow || data.feedbackStepRow);
+      } else if (data.feedbackRow) feedbackSelectGroup(feedbackState.group, data.feedbackRow);
 
       await renderFeedback();
       if (data.feedbackRow && window.matchMedia("(max-width: 640px)").matches) {
@@ -901,7 +967,10 @@ for (const type of ["input", "change"]) document.addEventListener(type, (event) 
   feedbackCaptureUi(); feedbackPersist();
 });
 document.addEventListener("toggle", (event) => {
-  if (!event.target.matches(".feedback-schedule-settings, .feedback-series-settings")) return;
+  if (!event.target.matches(".feedback-schedule-settings, .feedback-series-settings, .feedback-message-settings")) return;
+  if (event.target.id === "feedbackScheduleSettings") {
+    qs("[data-feedback-schedule-toggle]")?.setAttribute("aria-expanded", String(event.target.open));
+  }
   feedbackCaptureUi(); feedbackPersist();
 }, true);
 let feedbackScrollTimer;

@@ -18,10 +18,8 @@ def invitable_staff_roles(actor_roles: set[StaffRole]) -> tuple[StaffRole, ...]:
             StaffRole.CURATOR,
             StaffRole.TEACHER,
         )
-    if StaffRole.PARTNER_DIRECTOR in actor_roles:
+    if actor_roles.intersection({StaffRole.PARTNER_DIRECTOR, StaffRole.ADMIN}):
         return (StaffRole.ADMIN, StaffRole.CURATOR, StaffRole.TEACHER)
-    if StaffRole.ADMIN in actor_roles:
-        return (StaffRole.CURATOR, StaffRole.TEACHER)
     return ()
 
 

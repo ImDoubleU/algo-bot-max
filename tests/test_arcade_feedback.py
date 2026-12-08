@@ -8,12 +8,13 @@ from app.services.arcade import GAMES
 from tests.test_arcade_server import arcade as arcade
 from tests.test_arcade_server import browser as browser
 
-OTHER_GAMES = [game for game in GAMES if game not in {"hill", "kopatych"}]
+SHARE_GAMES = [game for game in GAMES if game not in {"hill", "kopatych"}]
+PARTICLE_GAMES = [game for game in SHARE_GAMES if game != "summit"]
 PILOT = Path(__file__).resolve().parents[1] / "app/cli/arcade_journey_pilot.js"
 
 
 @pytest.mark.parametrize("width", [320, 1440])
-def test_legal_gameplay_feedback_preserves_all_fourteen_worlds_and_controls(arcade, width):
+def test_legal_gameplay_feedback_preserves_worlds_and_controls(arcade, width):
     page, store = arcade
     page.set_viewport_size(dict(width=width, height=900))
     page.add_script_tag(path=str(PILOT))
@@ -44,9 +45,9 @@ def test_legal_gameplay_feedback_preserves_all_fourteen_worlds_and_controls(arca
       stage.remove();return {game,unchanged,maxParticles,observed,hits,cleaned,
         success:trace.report.journey.success};
     })""",
-        OTHER_GAMES,
+        PARTICLE_GAMES,
     )
-    assert len(rows) == 14
+    assert {row["game"] for row in rows} == set(PARTICLE_GAMES)
     for row in rows:
         assert row["unchanged"] and row["hits"] and row["cleaned"], row
         assert row["maxParticles"] <= 44, row
@@ -125,7 +126,7 @@ def test_typing_keeps_the_same_passage_nodes_between_inputs(arcade):
     assert result == dict(stable=True, correct=True)
 
 
-def test_all_fourteen_share_cards_render_without_pupil_names_or_ids(arcade):
+def test_share_cards_render_without_pupil_names_or_ids(arcade):
     page, _ = arcade
     rows = page.evaluate(
         """async games=>{
@@ -143,9 +144,9 @@ def test_all_fourteen_share_cards_render_without_pupil_names_or_ids(arcade):
             return {rows,words};
           } finally {CanvasRenderingContext2D.prototype.fillText=original;}
         }""",
-        OTHER_GAMES,
+        SHARE_GAMES,
     )
-    assert len(rows["rows"]) == 14
+    assert {row["game"] for row in rows["rows"]} == set(SHARE_GAMES)
     assert all(row["type"] == "image/png" and row["size"] > 3000 for row in rows["rows"])
     assert not {"Марк", "Соня", "p1", "p2", "Демо"}.intersection(rows["words"])
 

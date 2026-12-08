@@ -2,10 +2,11 @@ import asyncio
 import logging
 import re
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, undefer
@@ -83,8 +84,11 @@ from app.schemas.miniapp import (
     MiniAppCartRead,
     MiniAppCartWrite,
     MiniAppCatalogRead,
+    MiniAppCrmCellErrorRead,
     MiniAppCrmCityDistributionRead,
+    MiniAppCrmFieldChangeRead,
     MiniAppCrmImportRead,
+    MiniAppCrmRowPreviewRead,
     MiniAppDigitalOrderIssue,
     MiniAppInventoryAdjustmentCreate,
     MiniAppInventoryAdjustmentRead,
@@ -130,6 +134,8 @@ from app.schemas.miniapp import (
     MiniAppStudentBalanceUpdate,
     MiniAppStudentBirthDateUpdate,
     MiniAppStudentCreate,
+    MiniAppStudentBulkResult,
+    MiniAppStudentBulkUpdate,
     MiniAppStudentHistoryEventRead,
     MiniAppStudentInvitationRead,
     MiniAppStudentRead,
@@ -165,18 +171,27 @@ from app.services.birthday_rewards import (
     BIRTHDAY_GIFT_REASON,
     BIRTHDAY_GIFT_SYSTEM_KEY,
 )
-from app.services.crm_import import CrmImportError, CrmStudentRow, parse_crm_students_content
+from app.services.crm_import import (
+    CrmCellError,
+    CrmImportError,
+    CrmStudentRow,
+    parse_crm_students_content,
+)
 from app.services.crm_sync import (
     CrmSyncDefaults,
     CrmSyncResult,
+    crm_student_values,
     ensure_contact_student_link,
     ensure_wallet,
+    find_existing_student,
     get_or_create_city,
     get_or_create_contact,
     get_or_create_partner,
     get_or_create_tenant,
     get_or_create_venue,
+    make_generated_access_code,
     slugify,
+    split_contact_ids,
     upsert_crm_student_rows,
 )
 from app.services.google_sheets import GoogleSheetsClient, GoogleSheetsError
@@ -200,7 +215,14 @@ from app.services.product_import import (
     parse_product_rows,
 )
 from app.services.product_media import remove_product_image, remove_product_image_url
-from app.services.product_recipient import recipient_matches, validate_recipient
+from app.services.miniapp_requests import (
+    MiniAppStoreError,
+    accrual_request_prefix,
+    existing_accrual_request,
+    existing_order_request,
+    order_quantities_and_recipients,
+)
+from app.services.product_recipient import validate_recipient
 from app.services.staff import (
     active_staff_roles_for_tenant,
     configured_superadmin_max_user_id,
@@ -260,11 +282,18 @@ from app.services.warehouse_access import (
 
 logger = logging.getLogger(__name__)
 
+ACCRUAL_UNDO_WINDOW = timedelta(minutes=5)
 
-class MiniAppStoreError(RuntimeError):
-    def __init__(self, message: str, *, status_code: int = 400) -> None:
-        super().__init__(message)
-        self.status_code = status_code
+
+def _ledger_order_id(entry: AstrocoinLedgerEntry) -> UUID | None:
+    prefix, _, suffix = entry.idempotency_key.partition(":")
+    order_id, _, event = suffix.partition(":")
+    if prefix == "order" and event in {"debit", "refund"}:
+        try:
+            return UUID(order_id)
+        except ValueError:
+            return None
+    return None
 
 
 STORE_ADMIN_ROLES = {
@@ -306,6 +335,13 @@ STAFF_ROLE_PRIORITY = (
     StaffRole.CURATOR,
     StaffRole.TEACHER,
 )
+STAFF_INTRO_LEVELS = {
+    StaffRole.TEACHER: 1,
+    StaffRole.CURATOR: 2,
+    StaffRole.ADMIN: 3,
+    StaffRole.PARTNER_DIRECTOR: 4,
+    StaffRole.SUPERADMIN: 5,
+}
 STAFF_ONBOARDING_ROLES = (
     StaffRole.PARTNER_DIRECTOR,
     StaffRole.ADMIN,
@@ -448,10 +484,10 @@ async def update_miniapp_student_access_policy(
         db,
         tenant_id=tenant.id,
         account_id=account.id,
-        allowed_roles={StaffRole.SUPERADMIN, StaffRole.PARTNER_DIRECTOR},
+        allowed_roles=STORE_ADMIN_ROLES,
     )
     if role is None:
-        raise MiniAppStoreError("Настройка доступна директору", status_code=403)
+        raise MiniAppStoreError("Настройка доступна управляющим городом", status_code=403)
     if (payload.freeze_from is None) != (payload.freeze_until is None):
         raise MiniAppStoreError("Укажите обе даты периода заморозки")
     if (
@@ -1407,6 +1443,7 @@ async def _crm_import_city_buckets(
     selected_tenant: Tenant,
     account: MaxAccount,
     rows: list[CrmStudentRow],
+    preview_errors: dict[int, list[CrmCellError]] | None = None,
 ) -> list[tuple[Tenant, StaffRole, list[CrmStudentRow]]]:
     partner_tenants = list(
         (
@@ -1443,10 +1480,19 @@ async def _crm_import_city_buckets(
     buckets: dict[UUID, list[CrmStudentRow]] = {}
     destinations: dict[UUID, Tenant] = {}
     errors: list[str] = []
+
+    def reject(row: CrmStudentRow, message: str) -> None:
+        errors.append(f"строка {row.row_number}: {message}")
+        if preview_errors is not None:
+            preview_errors.setdefault(row.row_number, []).append(row.cell_error("city", message))
+
     for row in rows:
+        issues = preview_errors.get(row.row_number, []) if preview_errors is not None else []
+        if any(issue.field == "city" for issue in issues):
+            continue
         row_aliases = _crm_city_aliases(row.city)
         if not row_aliases:
-            errors.append(f"строка {row.row_number}: город не указан")
+            reject(row, "Город не указан")
             continue
 
         matched_tenants: dict[UUID, Tenant] = {}
@@ -1459,22 +1505,22 @@ async def _crm_import_city_buckets(
             matched_tenants.update(matches)
 
         if unknown_aliases:
-            errors.append(f"строка {row.row_number}: неизвестный город «{row.city}»")
+            reject(row, f"Неизвестный город «{row.city}»")
             continue
         if len(matched_tenants) != 1:
-            errors.append(f"строка {row.row_number}: укажите один город вместо «{row.city}»")
+            reject(row, f"Укажите один город вместо «{row.city}»")
             continue
 
         destination = next(iter(matched_tenants.values()))
         if destination.id not in roles_by_tenant_id:
-            errors.append(
-                f"строка {row.row_number}: нет прав на импорт в город «{destination.city.name}»"
-            )
+            reject(row, f"Нет прав на импорт в город «{destination.city.name}»")
+            continue
+        if issues:
             continue
         destinations[destination.id] = destination
         buckets.setdefault(destination.id, []).append(row)
 
-    if errors:
+    if errors and preview_errors is None:
         accessible_cities = (
             ", ".join(
                 tenant.city.name for tenant in partner_tenants if tenant.id in roles_by_tenant_id
@@ -1498,6 +1544,76 @@ async def _crm_import_city_buckets(
             key=lambda item: item.city.name.casefold(),
         )
     ]
+
+
+def _crm_preview_row(
+    row: CrmStudentRow,
+    city_name: str,
+    result: Literal["new", "updated", "unchanged", "error"],
+    *,
+    changes: list[MiniAppCrmFieldChangeRead] | None = None,
+    errors: list[CrmCellError] | None = None,
+) -> MiniAppCrmRowPreviewRead:
+    return MiniAppCrmRowPreviewRead(
+        row_number=row.row_number,
+        student_name=" ".join(part for part in (row.last_name, row.first_name) if part),
+        city_name=city_name,
+        group_name=row.group_name,
+        teacher_name=row.teacher_name,
+        lms_student_id=row.lms_student_id,
+        result=result,
+        changes=changes or [],
+        errors=[MiniAppCrmCellErrorRead(field=e.field, cell=e.cell, message=e.message)
+                for e in errors or []],
+    )
+
+
+async def _preview_crm_city_rows(
+    db: AsyncSession, tenant: Tenant, rows: list[CrmStudentRow], status: StudentStatus,
+) -> list[MiniAppCrmRowPreviewRead]:
+    preview: list[MiniAppCrmRowPreviewRead] = []
+    projected: dict[UUID | str, tuple[dict, set[str]]] = {}
+    for row in rows:
+        city_name = tenant.city.name
+        access_code = (
+            normalize_student_code(row.lms_student_id)
+            if row.lms_student_id else make_generated_access_code(tenant_slug=tenant.slug, row=row)
+        )
+        student = await find_existing_student(db, tenant=tenant, row=row, access_code=access_code)
+        key = student.id if student else access_code
+        values = {**crm_student_values(row), "status": status.value}
+        contacts = set(split_contact_ids(row.contact_ids))
+        if key in projected:
+            before, existing_contacts = projected[key]
+        elif student is not None:
+            before = {field: getattr(student, field) for field in values}
+            existing_contacts = set(await db.scalars(
+                select(Contact.external_contact_id)
+                .join(ContactStudentLink, ContactStudentLink.contact_id == Contact.id)
+                .where(ContactStudentLink.student_id == student.id)
+            )) if contacts else set()
+        else:
+            projected[key] = (values, contacts)
+            preview.append(_crm_preview_row(row, city_name, "new"))
+            continue
+        changes = [
+            MiniAppCrmFieldChangeRead(
+                field=field,
+                before=str(before[field]) if before.get(field) is not None else None,
+                after=str(value) if value is not None else None,
+            )
+            for field, value in values.items() if before.get(field) != value
+        ]
+        if contacts - existing_contacts:
+            changes.append(MiniAppCrmFieldChangeRead(
+                field="contacts", before=str(len(existing_contacts)),
+                after=str(len(existing_contacts | contacts)),
+            ))
+        preview.append(_crm_preview_row(
+            row, city_name, "updated" if changes else "unchanged", changes=changes,
+        ))
+        projected[key] = ({**before, **values}, existing_contacts | contacts)
+    return preview
 
 
 def _merge_crm_sync_results(
@@ -1537,19 +1653,23 @@ async def import_miniapp_crm_students(
         tenant_slug=tenant_slug,
         denied_message="Нет прав на импорт учеников",
     )
+    cell_errors: dict[int, list[CrmCellError]] = {}
     try:
-        rows = parse_crm_students_content(content, sheet_name=sheet_name)
+        rows = parse_crm_students_content(content, sheet_name=sheet_name, row_errors=cell_errors)
     except CrmImportError as exc:
         raise MiniAppStoreError(str(exc), status_code=400) from exc
 
     if not rows:
         raise MiniAppStoreError("Файл не содержит учеников", status_code=400)
+    if cell_errors and not dry_run:
+        raise MiniAppStoreError("Исправьте ошибки в файле перед импортом", status_code=400)
 
     city_buckets = await _crm_import_city_buckets(
         db,
         selected_tenant=tenant,
         account=account,
         rows=rows,
+        preview_errors=cell_errors if dry_run else None,
     )
     summary = {
         "parsed_rows": len(rows),
@@ -1562,11 +1682,21 @@ async def import_miniapp_crm_students(
         "rows_with_contacts": sum(bool(row.contact_ids) for row in rows),
     }
     if dry_run:
+        preview_rows = [
+            _crm_preview_row(row, row.city or "", "error", errors=cell_errors[row.row_number])
+            for row in rows if row.row_number in cell_errors
+        ]
+        for destination, _role, city_rows in city_buckets:
+            preview_rows.extend(await _preview_crm_city_rows(
+                db, destination, city_rows, student_status,
+            ))
         return MiniAppCrmImportRead(
             tenant_slug=tenant.slug,
             filename=filename,
             dry_run=True,
             student_status=student_status,
+            can_import=not cell_errors,
+            preview_rows=sorted(preview_rows, key=lambda row: row.row_number),
             city_distribution=[
                 MiniAppCrmCityDistributionRead(
                     tenant_slug=destination.slug,
@@ -1963,6 +2093,7 @@ async def list_miniapp_student_ledger(
             direction=entry.direction,
             category=LedgerCategory(entry.category),
             entry_type=None,
+            order_id=_ledger_order_id(entry),
             amount=entry.amount,
             reason=entry.reason,
             comment=entry.comment,
@@ -2413,14 +2544,46 @@ async def update_miniapp_student(
                 close_reason=f"student_{payload.status.value}",
             )
 
+    _record_student_update(
+        db,
+        student=student,
+        account=account,
+        admin_role=admin_role,
+        previous_status=previous_status,
+        previous_group=previous_group,
+        before=before,
+        after=after,
+        changed_fields=changed_fields,
+    )
+    await db.commit()
+    return await list_miniapp_student_registry(
+        db,
+        max_user_id=payload.max_user_id,
+        tenant_slug=tenant.slug,
+    )
+
+
+def _record_student_update(
+    db: AsyncSession,
+    *,
+    student: Student,
+    account: MaxAccount,
+    admin_role: StaffRole,
+    previous_status: StudentStatus,
+    previous_group: str | None,
+    before: dict,
+    after: dict,
+    changed_fields: list[str],
+    batch_id: UUID | None = None,
+) -> None:
     db.add(
         StudentHistoryEvent(
-            tenant_id=tenant.id,
+            tenant_id=student.tenant_id,
             student_id=student.id,
             actor_account_id=account.id,
             event_type=("status_changed" if "status" in changed_fields else "updated"),
             from_status=previous_status.value,
-            to_status=payload.status.value,
+            to_status=student.status.value,
             from_group_name=previous_group,
             to_group_name=student.group_name,
             changed_fields=changed_fields,
@@ -2429,13 +2592,15 @@ async def update_miniapp_student(
     )
     db.add(
         AuditLog(
-            tenant_id=tenant.id,
+            tenant_id=student.tenant_id,
             actor_account_id=account.id,
             action="student.updated",
             entity_type="student",
             entity_id=str(student.id),
             payload={
                 "student_name": student.display_name,
+                "actor_role": admin_role.value,
+                **({"bulk_edit_id": str(batch_id)} if batch_id else {}),
                 "changed_fields": changed_fields,
                 "before": {
                     key: value.isoformat() if isinstance(value, date) else value
@@ -2450,12 +2615,86 @@ async def update_miniapp_student(
             },
         )
     )
-    await db.commit()
-    return await list_miniapp_student_registry(
+
+
+async def update_miniapp_students_bulk(
+    db: AsyncSession,
+    *,
+    payload: MiniAppStudentBulkUpdate,
+    default_tenant_slug: str,
+) -> MiniAppStudentBulkResult:
+    tenant, account, admin_role = await _store_admin_context(
         db,
         max_user_id=payload.max_user_id,
-        tenant_slug=tenant.slug,
+        tenant_slug=payload.tenant_slug or default_tenant_slug,
+        denied_message="Нет прав на управление учениками",
     )
+    requested = {
+        field: _clean_student_field(value)
+        for field, value in payload.changes.model_dump(exclude_unset=True).items()
+    }
+    if not requested:
+        raise MiniAppStoreError("Выберите, что изменить", status_code=422)
+
+    student_ids = set(payload.student_ids)
+    students = list((await db.scalars(
+        select(Student)
+        .where(Student.tenant_id == tenant.id, Student.id.in_(student_ids))
+        .order_by(Student.id)
+        .with_for_update()
+    )).all())
+    if len(students) != len(student_ids):
+        raise MiniAppStoreError("Не все выбранные ученики найдены в этом городе", status_code=404)
+    venue_scope_ids = await staff_venue_scope_ids(
+        db, tenant_id=tenant.id, account_id=account.id, role=admin_role,
+    )
+    if venue_scope_ids is not None and any(student.venue_id not in venue_scope_ids for student in students):
+        raise MiniAppStoreError("В списке есть ученики другой площадки", status_code=403)
+
+    venue = None
+    if "venue_name" in requested:
+        venue_name = requested["venue_name"]
+        if venue_name:
+            venue = await db.scalar(select(Venue).where(
+                Venue.tenant_id == tenant.id, Venue.slug == slugify(venue_name),
+            ))
+        if venue_scope_ids is not None and (venue is None or venue.id not in venue_scope_ids):
+            raise MiniAppStoreError("Выберите площадку, которой управляет директор", status_code=403)
+        if venue is None and venue_name:
+            venue, _ = await get_or_create_venue(db, tenant=tenant, name=venue_name)
+        requested["venue_name"] = venue.name if venue else None
+
+    batch_id = uuid4()
+    updated = 0
+    for student in students:
+        previous_group = student.group_name
+        before = {field: getattr(student, field) for field in requested}
+        changed_fields = [field for field, value in requested.items() if before[field] != value]
+        if "venue_name" in requested:
+            new_venue_id = venue.id if venue else None
+            if new_venue_id != student.venue_id:
+                student.venue_id = new_venue_id
+                if "venue_name" not in changed_fields:
+                    changed_fields.append("venue_name")
+        if not changed_fields:
+            continue
+        for field in changed_fields:
+            setattr(student, field, requested[field])
+        _record_student_update(
+            db,
+            student=student,
+            account=account,
+            admin_role=admin_role,
+            previous_status=student.status,
+            previous_group=previous_group,
+            before=before,
+            after=requested,
+            changed_fields=changed_fields,
+            batch_id=batch_id,
+        )
+        updated += 1
+    await db.commit()
+    return MiniAppStudentBulkResult(updated=updated, unchanged=len(students) - updated)
 
 
 async def update_miniapp_student_birth_date(
@@ -2700,6 +2939,12 @@ AUDIT_ACTION_COPY = {
     "miniapp_order.issued": ("Заказ выдан", "Заказы"),
     "miniapp_order.transferred_to_teacher": ("Учитель получил заказ", "Заказы"),
     "miniapp_order.returned": ("Заказ возвращен", "Заказы"),
+    "order_notification.sent": ("Уведомление о заказе отправлено", "Заказы"),
+    "order_notification.failed": ("Не удалось отправить уведомление о заказе", "Заказы"),
+    "order_notification.skipped": ("Уведомление о заказе пропущено", "Заказы"),
+    "staff_intro.completed": ("Сотрудник завершил обучение", "Сотрудники"),
+    "staff_intro.skipped": ("Сотрудник пропустил обучение", "Сотрудники"),
+    "staff_intro.dismissed": ("Сотрудник закрыл обучение", "Сотрудники"),
     "miniapp_astrocoins.accrued": ("Астрокоины начислены", "Астрокоины"),
     "miniapp_astrocoins.undone": ("Начисление отменено", "Астрокоины"),
     "student_access_link.status_changed": ("Доступ ученика изменен", "Доступ"),
@@ -3254,6 +3499,37 @@ async def delete_miniapp_product(
     return photo_urls
 
 
+async def acknowledge_staff_intro(
+    db: AsyncSession, *, max_user_id: int, tenant_slug: str, role: StaffRole,
+    outcome: str = "completed",
+) -> int:
+    tenant = await get_tenant_by_slug(db, tenant_slug)
+    account = await db.scalar(select(MaxAccount).where(MaxAccount.max_user_id == max_user_id))
+    if tenant is None or account is None or tenant.status != TenantStatus.ACTIVE:
+        raise MiniAppStoreError("Кабинет сотрудника недоступен", status_code=403)
+    roles = await active_staff_roles_for_tenant(db, tenant_id=tenant.id, account_id=account.id)
+    current_role = next((candidate for candidate in STAFF_ROLE_PRIORITY if candidate in roles), None)
+    if current_role != role or role not in STAFF_INTRO_LEVELS:
+        raise MiniAppStoreError("Права изменились. Обновите кабинет", status_code=403)
+    level = STAFF_INTRO_LEVELS[role]
+    if outcome in {"completed", "skipped"}:
+        await db.execute(
+            update(MaxAccount)
+            .where(MaxAccount.id == account.id, MaxAccount.staff_intro_level < level)
+            .values(staff_intro_level=level)
+        )
+    db.add(AuditLog(
+        tenant_id=tenant.id, actor_account_id=account.id, entity_type="staff_intro",
+        entity_id=str(account.id), action=f"staff_intro.{outcome}",
+        payload={"staff_role": role.value, "level": level},
+    ))
+    saved_level = await db.scalar(
+        select(MaxAccount.staff_intro_level).where(MaxAccount.id == account.id)
+    )
+    await db.commit()
+    return int(saved_level or 0)
+
+
 async def get_miniapp_session(
     db: AsyncSession,
     *,
@@ -3653,6 +3929,11 @@ async def get_miniapp_session(
             display_name=account.display_name,
         ),
         staff_roles=staff_roles,
+        staff_intro_level=account.staff_intro_level if staff_roles else 0,
+        collection_offers_enabled=(
+            get_settings().group_collections_enabled
+            and bool(effective_staff_roles & STORE_ADMIN_ROLES)
+        ),
         feedback_enabled=(
             StaffRole.SUPERADMIN in effective_staff_roles
             or feedback_teacher_is_enabled(account.max_user_id, staff_roles)
@@ -4022,8 +4303,9 @@ async def get_miniapp_cart(
     max_user_id: int,
     tenant_slug: str,
     student_id: UUID,
+    checkout_key: str | None = None,
 ) -> MiniAppCartRead:
-    tenant, _, student = await _student_cart_context(
+    tenant, account, student = await _student_cart_context(
         db,
         max_user_id=max_user_id,
         tenant_slug=tenant_slug,
@@ -4042,8 +4324,19 @@ async def get_miniapp_cart(
             .order_by(StudentCartItem.created_at, StudentCartItem.id)
         )
     ).all()
+    order_number = None
+    if checkout_key:
+        order_number = await db.scalar(
+            select(Order.order_number).where(
+                Order.tenant_id == tenant.id,
+                Order.student_id == student.id,
+                Order.created_by_account_id == account.id,
+                Order.client_request_id == checkout_key,
+            )
+        )
     return MiniAppCartRead(
         student_id=UUID(str(student.id)),
+        checkout_order_number=order_number,
         items=[
             MiniAppCartItemRead(
                 product_id=UUID(str(item.product_id)),
@@ -4299,18 +4592,6 @@ async def get_miniapp_ops_summary(
     )
 
 
-def _merge_order_items(payload: MiniAppOrderCreate) -> dict[UUID, int]:
-    quantities: dict[UUID, int] = {}
-    for item in payload.items:
-        product_id = UUID(str(item.product_id))
-        quantities[product_id] = quantities.get(product_id, 0) + item.quantity
-
-    too_large = [quantity for quantity in quantities.values() if quantity > 20]
-    if too_large:
-        raise MiniAppStoreError("В одном заказе можно указать не больше 20 штук одного товара")
-    return quantities
-
-
 async def _load_order_action_context(
     db: AsyncSession,
     *,
@@ -4466,58 +4747,15 @@ async def create_miniapp_order(
         missing_message="Покупки доступны только ученикам и родителям",
     )
 
-    quantities = _merge_order_items(payload)
-    recipient_values: dict[UUID, str | None] = {}
-    for item in payload.items:
-        value = (item.recipient_value or "").strip() or None
-        if item.product_id in recipient_values and recipient_values[item.product_id] != value:
-            raise MiniAppStoreError("Один товар нельзя оформить на разные аккаунты в одном заказе")
-        recipient_values[item.product_id] = value
+    quantities, recipient_values = order_quantities_and_recipients(payload)
     request_key = payload.request_key.strip() if payload.request_key else None
     if request_key:
-        existing_row = (
-            await db.execute(
-                select(Order, Student)
-                .join(Student, Student.id == Order.student_id)
-                .where(
-                    Order.tenant_id == tenant.id,
-                    Order.created_by_account_id == account.id,
-                    Order.client_request_id == request_key,
-                )
-                .options(
-                    selectinload(Order.items).selectinload(OrderItem.product),
-                    selectinload(Order.items).selectinload(OrderItem.digital_codes),
-                    selectinload(Order.items).selectinload(OrderItem.warehouse),
-                    selectinload(Order.items).selectinload(OrderItem.reserved_warehouse),
-                    selectinload(Order.status_history),
-                )
-            )
-        ).one_or_none()
-        if existing_row is not None:
-            existing_order, existing_student = existing_row
-            existing_quantities: dict[UUID, int] = {}
-            for item in existing_order.items:
-                product_id = UUID(str(item.product_id))
-                existing_quantities[product_id] = (
-                    existing_quantities.get(product_id, 0) + item.quantity
-                )
-            if (
-                existing_order.student_id != student.id
-                or existing_order.comment != payload.comment
-                or existing_quantities != quantities
-                or any(
-                    not recipient_matches(
-                        item.recipient_field,
-                        item.recipient_value,
-                        recipient_values.get(UUID(str(item.product_id))),
-                    )
-                    for item in existing_order.items
-                )
-            ):
-                raise MiniAppStoreError(
-                    "Этот ключ запроса уже использован для другого заказа",
-                    status_code=409,
-                )
+        existing_order = await existing_order_request(
+            db, tenant_id=tenant.id, account_id=account.id, request_key=request_key,
+            student_id=student.id, comment=payload.comment, quantities=quantities,
+            recipients=recipient_values,
+        )
+        if existing_order is not None:
             existing_wallet = await db.scalar(
                 select(Wallet).where(
                     Wallet.tenant_id == tenant.id,
@@ -4526,15 +4764,7 @@ async def create_miniapp_order(
             )
             if existing_wallet is None:
                 raise MiniAppStoreError("Кошелек ученика не найден", status_code=409)
-            await db.execute(
-                delete(StudentCartItem).where(
-                    StudentCartItem.tenant_id == tenant.id,
-                    StudentCartItem.student_id == student.id,
-                    StudentCartItem.product_id.in_(quantities),
-                )
-            )
-            await db.commit()
-            order_read = _order_to_read(existing_order, existing_student)
+            order_read = _order_to_read(existing_order, student)
             return MiniAppOrderCreatedRead(
                 order=order_read,
                 items=order_read.items,
@@ -4890,6 +5120,30 @@ async def create_miniapp_order(
         )
     )
 
+    await schedule_order_notification(
+        db,
+        tenant=tenant,
+        order=order,
+        student=student,
+        balance_after=wallet.balance,
+        issued_codes=issued_codes,
+    )
+    await schedule_staff_order_notification(
+        db,
+        tenant=tenant,
+        order=order,
+        student=student,
+        event_key="orders.issued" if is_digital_order else "orders.created",
+        title="Код выдан автоматически" if is_digital_order else "Новый заказ",
+        actor_name=account.display_name,
+        message=(
+            "Цифровой товар оплачен и выдан ученику."
+            if is_digital_order
+            else "Электронный товар оплачен. Купите код и отправьте его в карточке заказа."
+            if is_manual_digital
+            else "Заказ зарезервирован и ожидает подтверждения склада."
+        ),
+    )
     await db.commit()
     await db.refresh(order)
     await db.refresh(wallet)
@@ -4919,30 +5173,6 @@ async def create_miniapp_order(
         account=account,
         items=sheets_items,
         comment=payload.comment,
-    )
-    await schedule_order_notification(
-        db,
-        tenant=tenant,
-        order=order,
-        student=student,
-        balance_after=wallet.balance,
-        issued_codes=issued_codes,
-    )
-    await schedule_staff_order_notification(
-        db,
-        tenant=tenant,
-        order=order,
-        student=student,
-        event_key="orders.issued" if is_digital_order else "orders.created",
-        title="Код выдан автоматически" if is_digital_order else "Новый заказ",
-        actor_name=account.display_name,
-        message=(
-            "Цифровой товар оплачен и выдан ученику."
-            if is_digital_order
-            else "Электронный товар оплачен. Купите код и отправьте его в карточке заказа."
-            if is_manual_digital
-            else "Заказ зарезервирован и ожидает подтверждения склада."
-        ),
     )
 
     return MiniAppOrderCreatedRead(
@@ -5196,6 +5426,12 @@ async def assign_miniapp_order_warehouses(
             },
         )
     )
+    await schedule_order_notification(
+        db,
+        tenant=tenant,
+        order=order,
+        student=student,
+    )
     await db.commit()
     await db.refresh(order)
     for product, inventory in low_stock_events:
@@ -5217,12 +5453,6 @@ async def assign_miniapp_order_warehouses(
         account=account,
         items=sheets_items,
         comment=payload.comment,
-    )
-    await schedule_order_notification(
-        db,
-        tenant=tenant,
-        order=order,
-        student=student,
     )
     return MiniAppOrderActionRead(
         order=_order_to_read(
@@ -5425,13 +5655,6 @@ async def mark_miniapp_order_delivered_to_venue(
     teacher = await teacher_order_recipient(db, order, student)
     if teacher is not None:
         await queue_teacher_delivery(db, order, teacher)
-    await db.commit()
-    await db.refresh(order)
-    status_history = await _order_status_history_for_order(
-        db,
-        tenant_id=tenant.id,
-        order_id=order.id,
-    )
     await schedule_order_notification(
         db,
         tenant=tenant,
@@ -5448,6 +5671,13 @@ async def mark_miniapp_order_delivered_to_venue(
         actor_name=account.display_name,
         extra_facts=[("Площадка", order.venue_name or "Не указана")],
         exclude_user_id=teacher.max_user_id if teacher else None,
+    )
+    await db.commit()
+    await db.refresh(order)
+    status_history = await _order_status_history_for_order(
+        db,
+        tenant_id=tenant.id,
+        order_id=order.id,
     )
     return MiniAppOrderActionRead(
         order=_order_to_read(order, student, status_history=status_history),
@@ -5490,23 +5720,6 @@ async def cancel_miniapp_order(
     if order.status not in OPEN_ORDER_STATUSES:
         raise MiniAppStoreError("Отменить можно только заказ в работе", status_code=409)
 
-    out_of_stock_product_ids: set[UUID] = set()
-    if reason.casefold() == "товар закончился":
-        if staff_role not in STORE_ADMIN_ROLES:
-            raise MiniAppStoreError(
-                "Причину «Товар закончился» может выбрать только администратор",
-                status_code=403,
-            )
-        order_product_ids = {UUID(str(item.product_id)) for item in order.items}
-        selected_product_id = payload.out_of_stock_product_id
-        if selected_product_id is None:
-            if len(order_product_ids) != 1:
-                raise MiniAppStoreError("Укажите, какой товар закончился")
-            selected_product_id = next(iter(order_product_ids))
-        if selected_product_id not in order_product_ids:
-            raise MiniAppStoreError("Выбранного товара нет в заказе")
-        out_of_stock_product_ids.add(selected_product_id)
-
     for item in order.items:
         if item.warehouse_id is None and item.reserved_warehouse_id is None:
             continue
@@ -5543,32 +5756,6 @@ async def cancel_miniapp_order(
                 comment=cancellation_reason,
             )
         )
-
-    if out_of_stock_product_ids:
-        inventory_warehouse_ids = await accessible_warehouse_ids(
-            db,
-            tenant_id=UUID(str(tenant.id)),
-        )
-        inventory_warehouse_ids.update(
-            UUID(str(warehouse_id))
-            for item in order.items
-            for warehouse_id in (item.warehouse_id, item.reserved_warehouse_id)
-            if warehouse_id is not None
-        )
-        inventory_rows = (
-            await db.scalars(
-                select(WarehouseInventory)
-                .where(
-                    WarehouseInventory.warehouse_id.in_(inventory_warehouse_ids),
-                    WarehouseInventory.product_id.in_(out_of_stock_product_ids),
-                    WarehouseInventory.is_active.is_(True),
-                )
-                .with_for_update()
-            )
-        ).all()
-        for inventory in inventory_rows:
-            inventory.available_quantity = inventory.reserved_quantity
-            inventory.low_stock_notified = True
 
     wallet = await db.scalar(
         select(Wallet)
@@ -5623,21 +5810,6 @@ async def cancel_miniapp_order(
             },
         )
     )
-    await db.commit()
-    await db.refresh(order)
-    await db.refresh(wallet)
-    status_history = await _order_status_history_for_order(
-        db,
-        tenant_id=tenant.id,
-        order_id=order.id,
-    )
-    _sync_order_to_sheets(
-        tenant_slug=tenant.slug,
-        order=order,
-        student=student,
-        account=account,
-        comment=cancellation_reason,
-    )
     await schedule_order_notification(
         db,
         tenant=tenant,
@@ -5655,22 +5827,21 @@ async def cancel_miniapp_order(
         actor_name=account.display_name,
         extra_facts=[("Причина", cancellation_reason)],
     )
-    if out_of_stock_product_ids:
-        product_names = ", ".join(
-            item.product.name
-            for item in order.items
-            if UUID(str(item.product_id)) in out_of_stock_product_ids and item.product
-        )
-        await schedule_staff_order_notification(
-            db,
-            tenant=tenant,
-            order=order,
-            student=student,
-            event_key="orders.stock_zeroed",
-            title="Остатки товара обнулены",
-            actor_name=account.display_name,
-            extra_facts=[("Товар", product_names)],
-        )
+    await db.commit()
+    await db.refresh(order)
+    await db.refresh(wallet)
+    status_history = await _order_status_history_for_order(
+        db,
+        tenant_id=tenant.id,
+        order_id=order.id,
+    )
+    _sync_order_to_sheets(
+        tenant_slug=tenant.slug,
+        order=order,
+        student=student,
+        account=account,
+        comment=cancellation_reason,
+    )
     return MiniAppOrderActionRead(
         order=_order_to_read(order, student, status_history=status_history),
         balance_after=wallet.balance,
@@ -5805,20 +5976,20 @@ async def issue_miniapp_digital_order(
                  "instruction_filename": instruction_file.filename if instruction_file else None},
     ))
     try:
+        await schedule_order_notification(
+            db, tenant=tenant, order=order, student=student, issued_codes=all_codes,
+            instruction_attachment=instruction_attachment,
+        )
+        await schedule_staff_order_notification(
+            db, tenant=tenant, order=order, student=student, event_key="orders.issued",
+            title="Электронный заказ выполнен", actor_name=account.display_name,
+            message=completion_comment,
+        )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
         raise MiniAppStoreError("Один из кодов уже сохранён или выдан", status_code=409) from exc
     history = await _order_status_history_for_order(db, tenant_id=tenant.id, order_id=order.id)
-    await schedule_order_notification(
-        db, tenant=tenant, order=order, student=student, issued_codes=all_codes,
-        instruction_attachment=instruction_attachment,
-    )
-    await schedule_staff_order_notification(
-        db, tenant=tenant, order=order, student=student, event_key="orders.issued",
-        title="Электронный заказ выполнен", actor_name=account.display_name,
-        message=completion_comment,
-    )
     _sync_order_to_sheets(tenant_slug=tenant.slug, order=order, student=student,
                          account=account, comment=payload.comment)
     return MiniAppOrderActionRead(order=_order_to_read(order, student, status_history=history))
@@ -5920,20 +6091,6 @@ async def issue_miniapp_order(
             },
         )
     )
-    await db.commit()
-    await db.refresh(order)
-    status_history = await _order_status_history_for_order(
-        db,
-        tenant_id=tenant.id,
-        order_id=order.id,
-    )
-    _sync_order_to_sheets(
-        tenant_slug=tenant.slug,
-        order=order,
-        student=student,
-        account=account,
-        comment=payload.comment,
-    )
     await schedule_order_notification(
         db,
         tenant=tenant,
@@ -5948,6 +6105,20 @@ async def issue_miniapp_order(
         event_key="orders.issued",
         title="Заказ выдан ученику",
         actor_name=account.display_name,
+    )
+    await db.commit()
+    await db.refresh(order)
+    status_history = await _order_status_history_for_order(
+        db,
+        tenant_id=tenant.id,
+        order_id=order.id,
+    )
+    _sync_order_to_sheets(
+        tenant_slug=tenant.slug,
+        order=order,
+        student=student,
+        account=account,
+        comment=payload.comment,
     )
     return MiniAppOrderActionRead(
         order=_order_to_read(order, student, status_history=status_history),
@@ -6003,13 +6174,6 @@ async def transfer_miniapp_order_to_teacher(
             },
         )
     )
-    await db.commit()
-    await db.refresh(order)
-    status_history = await _order_status_history_for_order(
-        db,
-        tenant_id=tenant.id,
-        order_id=order.id,
-    )
     await schedule_order_notification(
         db,
         tenant=tenant,
@@ -6027,6 +6191,13 @@ async def transfer_miniapp_order_to_teacher(
         actor_name=account.display_name,
         extra_facts=[("Преподаватель", order.teacher_name or "Не указан")],
         exclude_user_id=teacher.max_user_id if teacher else None,
+    )
+    await db.commit()
+    await db.refresh(order)
+    status_history = await _order_status_history_for_order(
+        db,
+        tenant_id=tenant.id,
+        order_id=order.id,
     )
     return MiniAppOrderActionRead(
         order=_order_to_read(order, student, status_history=status_history),
@@ -6120,44 +6291,26 @@ async def accrue_miniapp_astrocoins(
 
     request_key = payload.request_key.strip() if payload.request_key else None
     idempotency_keys = (
-        {student.id: f"miniapp_accrual:{request_key}:{student.id}" for student in students}
+        {student.id: f"{accrual_request_prefix(request_key)}{student.id}" for student in students}
         if request_key
         else {}
     )
     if request_key:
-        existing_entries = (
-            await db.scalars(
-                select(AstrocoinLedgerEntry).where(
-                    AstrocoinLedgerEntry.idempotency_key.startswith(
-                        f"miniapp_accrual:{request_key}:"
-                    )
-                )
-            )
-        ).all()
+        existing_entries = await existing_accrual_request(
+            db, tenant_id=tenant.id, account_id=account.id, request_key=request_key,
+            payload=payload, expected_keys=set(idempotency_keys.values()),
+        )
         if existing_entries:
-            expected_keys = set(idempotency_keys.values())
-            actual_keys = {entry.idempotency_key for entry in existing_entries}
-            valid_replay = actual_keys == expected_keys and all(
-                entry.tenant_id == tenant.id
-                and entry.actor_account_id == account.id
-                and entry.direction == LedgerDirection.CREDIT
-                and entry.amount == payload.amount
-                and entry.reason == payload.reason
-                and entry.comment == payload.comment
-                for entry in existing_entries
-            )
-            if not valid_replay:
-                raise MiniAppStoreError(
-                    "Этот ключ запроса уже использован для другого начисления",
-                    status_code=409,
-                )
             return MiniAppAccrualRead(
                 tenant_slug=tenant.slug,
                 credited_students=len(students),
                 amount=payload.amount,
                 total_astrocoins=payload.amount * len(students),
+                undo_until=min(entry.created_at for entry in existing_entries).replace(tzinfo=UTC)
+                + ACCRUAL_UNDO_WINDOW,
             )
 
+    credited_at = datetime.now(UTC)
     for student in students:
         wallet = wallets_by_student.get(student.id)
         if wallet is None:
@@ -6183,6 +6336,7 @@ async def accrue_miniapp_astrocoins(
                 amount=payload.amount,
                 reason=payload.reason,
                 comment=payload.comment,
+                created_at=credited_at,
             )
         )
 
@@ -6211,6 +6365,7 @@ async def accrue_miniapp_astrocoins(
         credited_students=len(students),
         amount=payload.amount,
         total_astrocoins=total_astrocoins,
+        undo_until=credited_at + ACCRUAL_UNDO_WINDOW if request_key else None,
     )
 
 
@@ -6239,11 +6394,11 @@ async def undo_miniapp_astrocoins(
     if staff_role is None:
         raise MiniAppStoreError("Нет прав на отмену начисления", status_code=403)
 
-    credit_prefix = f"miniapp_accrual:{payload.request_key}:"
+    credit_prefix = accrual_request_prefix(payload.request_key)
     credits = (
         await db.scalars(
             select(AstrocoinLedgerEntry)
-            .where(AstrocoinLedgerEntry.idempotency_key.startswith(credit_prefix))
+            .where(AstrocoinLedgerEntry.idempotency_key.startswith(credit_prefix, autoescape=True))
             .with_for_update()
         )
     ).all()
@@ -6257,7 +6412,7 @@ async def undo_miniapp_astrocoins(
     ):
         raise MiniAppStoreError("Нельзя отменить это начисление", status_code=403)
 
-    newest_allowed = datetime.now(UTC) - timedelta(minutes=5)
+    newest_allowed = datetime.now(UTC) - ACCRUAL_UNDO_WINDOW
     if any(
         (entry.created_at if entry.created_at.tzinfo else entry.created_at.replace(tzinfo=UTC))
         < newest_allowed
@@ -6269,7 +6424,7 @@ async def undo_miniapp_astrocoins(
     existing_undos = (
         await db.scalars(
             select(AstrocoinLedgerEntry).where(
-                AstrocoinLedgerEntry.idempotency_key.startswith(undo_prefix)
+                AstrocoinLedgerEntry.idempotency_key.startswith(undo_prefix, autoescape=True)
             )
         )
     ).all()
@@ -6756,16 +6911,13 @@ async def update_miniapp_staff_assignment(
         account_id=actor.id,
     )
     is_global_superadmin = StaffRole.SUPERADMIN in actor_roles
-    is_partner_director = StaffRole.PARTNER_DIRECTOR in actor_roles
-    if not actor_roles.intersection(STORE_ADMIN_ROLES) and not is_global_superadmin:
+    if not actor_roles.intersection(STORE_ADMIN_ROLES):
         raise MiniAppStoreError("Нет прав на управление сотрудниками", status_code=403)
-    director_updates_existing_admin = (
-        is_partner_director and not is_global_superadmin and payload.role == StaffRole.ADMIN
-    )
+    updates_existing_admin = not is_global_superadmin and payload.role == StaffRole.ADMIN
     if (
         payload.role in ELEVATED_STAFF_ROLES
         and not is_global_superadmin
-        and not director_updates_existing_admin
+        and not updates_existing_admin
     ):
         raise MiniAppStoreError(
             "Управляющие роли может менять только суперадминистратор",
@@ -6791,9 +6943,9 @@ async def update_miniapp_staff_assignment(
     target = await db.scalar(
         select(MaxAccount).where(MaxAccount.max_user_id == payload.target_max_user_id)
     )
-    if director_updates_existing_admin and target is None:
+    if updates_existing_admin and target is None:
         raise MiniAppStoreError(
-            "Директор может только отзывать и восстанавливать существующих администраторов",
+            "Новому администратору нужно отправить приглашение",
             status_code=403,
         )
     account_created = False
@@ -6820,12 +6972,13 @@ async def update_miniapp_staff_assignment(
         )
     )
 
-    if director_updates_existing_admin:
+    if updates_existing_admin:
         if assignment is None:
             raise MiniAppStoreError(
-                "Директор может только отзывать и восстанавливать существующих администраторов",
+                "Новому администратору нужно отправить приглашение",
                 status_code=403,
             )
+    if not is_global_superadmin and not account_created:
         protected_target_role = await db.scalar(
             select(StaffRoleAssignment.role).where(
                 StaffRoleAssignment.tenant_id == tenant.id,
@@ -6836,7 +6989,7 @@ async def update_miniapp_staff_assignment(
         )
         if protected_target_role is not None:
             raise MiniAppStoreError(
-                "Директор не может управлять ролями другого директора или суперадминистратора",
+                "Ролями директора и суперадминистратора управляет суперадминистратор",
                 status_code=403,
             )
 
@@ -7071,17 +7224,13 @@ async def update_miniapp_managed_staff_profile(
     can_manage_target = (
         StaffRole.SUPERADMIN in actor_roles
         or (
-            StaffRole.PARTNER_DIRECTOR in actor_roles
+            actor_roles.intersection({StaffRole.PARTNER_DIRECTOR, StaffRole.ADMIN})
             and not target_roles.intersection({StaffRole.SUPERADMIN, StaffRole.PARTNER_DIRECTOR})
-        )
-        or (
-            StaffRole.ADMIN in actor_roles
-            and target_roles.issubset({StaffRole.CURATOR, StaffRole.TEACHER})
         )
     )
     if not can_manage_target:
         raise MiniAppStoreError(
-            "Нельзя менять ФИО сотрудника с равной или более высокой ролью",
+            "ФИО директора или суперадминистратора может изменить суперадминистратор",
             status_code=403,
         )
 
@@ -7306,9 +7455,9 @@ async def _staff_notification_management_context(
         tenant_id=tenant.id,
         account_id=actor.id,
     )
-    if not actor_roles.intersection({StaffRole.SUPERADMIN, StaffRole.PARTNER_DIRECTOR}):
+    if not actor_roles.intersection(STORE_ADMIN_ROLES):
         raise MiniAppStoreError(
-            "Настройки уведомлений доступны директору и суперадминистратору",
+            "Настройки уведомлений доступны управляющим городом",
             status_code=403,
         )
 
@@ -8485,6 +8634,7 @@ async def _ledger_for_students(
             direction=entry.direction,
             category=LedgerCategory(entry.category),
             entry_type=None,
+            order_id=_ledger_order_id(entry),
             amount=entry.amount,
             reason=entry.reason,
             comment=entry.comment,

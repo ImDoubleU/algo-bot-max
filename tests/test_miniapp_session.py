@@ -1563,7 +1563,7 @@ async def test_admin_cannot_assign_elevated_staff_role(db_session) -> None:
                 max_user_id=999,
                 tenant_slug="nizhniy-novgorod-partner-a",
                 target_max_user_id=1001,
-                role=StaffRole.ADMIN,
+                role=StaffRole.PARTNER_DIRECTOR,
             ),
             default_tenant_slug="nizhniy-novgorod-partner-a",
         )

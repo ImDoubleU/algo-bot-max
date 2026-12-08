@@ -117,7 +117,12 @@ def test_product_validation_names_the_invalid_field() -> None:
     assert _product_validation_message(error.value) == "Проверьте поле «Артикул»"
 
 
-def test_ready_route_returns_safe_config_report() -> None:
+def test_ready_route_returns_safe_config_report(monkeypatch) -> None:
+    settings = Settings(
+        _env_file=None, APP_ENV="test", APP_SECRET_KEY="test-config-secret",
+        MAX_BOT_TOKEN="test-readiness-token",
+    )
+    monkeypatch.setattr("app.api.routes.health.get_settings", lambda: settings)
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
 
     async def init_db() -> None:

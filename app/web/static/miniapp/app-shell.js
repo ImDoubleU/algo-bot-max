@@ -1,30 +1,51 @@
+let launchAttempt = "";
+
+function recordLaunchStage(stage, started) {
+  document.body.dataset.launchStage = stage;
+  performance.mark(`algo-max:${stage}`);
+  if (!["api_ready", "interface_ready"].includes(stage)) {
+    console.info("Algo MAX", { attempt: launchAttempt, stage, durationMs: Math.round(performance.now() - started) });
+  }
+}
+
 async function loadSession() {
   if (apiContext.demoMode) return;
+  const started = performance.now();
+  launchAttempt = globalThis.crypto?.randomUUID?.() || "";
   if (!apiContext.maxUserId) {
     state.hasAccess = false;
     state.accessReason = "launch_missing";
     state.accessMessage = "MAX не передал данные входа. Закройте эту страницу и откройте личный кабинет кнопкой в меню бота.";
+    recordLaunchStage(window.WebApp ? "launch_data_missing" : "max_sdk_missing", started);
     return;
   }
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 12000);
   try {
-  const response = await apiFetch(
-    apiUrl("/api/v1/miniapp/session", {
-      max_user_id: apiContext.maxUserId,
-      tenant_slug: apiContext.tenantSlug,
-    }),
-  );
-  if (!response.ok) {
-    const error = new Error(await parseApiError(response));
-    error.accessReason = response.status === 401 ? "auth_required" : "connection_failed";
-    throw error;
-  }
-  applySession(await response.json());
-  syncTenantToUrl();
+    const response = await apiFetch(
+      apiUrl("/api/v1/miniapp/session", {
+        max_user_id: apiContext.maxUserId,
+        tenant_slug: apiContext.tenantSlug,
+      }),
+      { headers: launchAttempt ? { "X-Request-ID": launchAttempt } : {}, signal: controller.signal },
+    );
+    if (!response.ok) {
+      const error = new Error(await parseApiError(response));
+      error.accessReason = response.status === 401 ? "auth_required" : "connection_failed";
+      error.launchStage = response.status === 401 ? "launch_rejected" : "api_failed";
+      throw error;
+    }
+    applySession(await response.json());
+    recordLaunchStage(state.hasAccess ? "api_ready" : "access_denied", started);
+    syncTenantToUrl();
   } catch (error) {
     state.hasAccess = false;
     state.accessReason = error.accessReason || "connection_failed";
-    state.accessMessage = error.accessReason ? error.message : "Не удалось проверить доступ из-за проблемы соединения. Привязка от этого не меняется. Проверьте интернет и нажмите «Проверить доступ».";
+    state.accessMessage = error.accessReason ? error.message : "Проверьте интернет и нажмите «Повторить».";
+    recordLaunchStage(error.launchStage || (controller.signal.aborted ? "api_timeout" : "network_failed"), started);
     throw error;
+  } finally {
+    window.clearTimeout(timeout);
   }
 }
 
@@ -43,7 +64,7 @@ async function retryAccessCheck() {
   } finally {
     if (button) {
       button.disabled = false;
-      button.textContent = "Проверить доступ";
+      button.textContent = state.accessReason === "connection_failed" ? "Повторить" : "Проверить доступ";
     }
   }
 }
@@ -61,29 +82,30 @@ async function loadCatalog() {
     apiUrl("/api/v1/miniapp/catalog", params),
   );
   if (!response.ok) throw new Error(await parseApiError(response));
-  applyCatalog(await response.json());
+  const catalog = await response.json();
+  if (params.tenant_slug === apiContext.tenantSlug) applyCatalog(catalog);
 }
 
-async function loadOpsSummary() {
-  if (
-    apiContext.demoMode ||
-    !state.hasAccess ||
-    !apiContext.maxUserId ||
-    !["teacher", "admin"].includes(state.role)
-  ) {
-    applyOpsSummary(null);
-    return;
-  }
+const pendingViewCatalogs = new Map();
 
-  const response = await apiFetch(
-    apiUrl("/api/v1/miniapp/ops/summary", {
-      max_user_id: apiContext.maxUserId,
-      tenant_slug: apiContext.tenantSlug,
-      low_stock_threshold: 5,
-    }),
-  );
-  if (!response.ok) throw new Error(await parseApiError(response));
-  applyOpsSummary(await response.json());
+function loadViewCatalog() {
+  if (apiContext.demoMode || !state.hasAccess) return Promise.resolve();
+  const tenant = apiContext.tenantSlug;
+  const pending = pendingViewCatalogs.get(tenant);
+  if (pending) return pending;
+  if (state.catalogLoaded) return Promise.resolve();
+  const request = loadCatalog().then(async () => {
+    if (tenant !== apiContext.tenantSlug) return;
+    if (["parent", "student"].includes(state.role)) {
+      if (!state.loadedCartStudentIds.has(state.activeStudentId)) restoreCart();
+      await loadServerCart();
+    }
+    if (tenant === apiContext.tenantSlug) renderAll();
+  }).catch((error) => {
+    if (tenant === apiContext.tenantSlug) showNotice(error.message || "Не удалось загрузить магазин", "danger");
+  }).finally(() => pendingViewCatalogs.delete(tenant));
+  pendingViewCatalogs.set(tenant, request);
+  return request;
 }
 
 function normalizeRegistryStudent(item) {
@@ -346,13 +368,6 @@ async function refreshOrderAndInventoryState() {
   await loadSession();
   if (applyAccessGate()) return;
   await loadCatalog();
-  await loadOpsSummary();
-}
-
-async function refreshCatalogAndOpsSummary() {
-  if (!state.hasAccess) return;
-  await loadCatalog();
-  await loadOpsSummary();
 }
 
 function syncTenantToUrl() {
@@ -368,7 +383,10 @@ function renderTenantControl() {
   const canSwitch = !apiContext.demoMode && state.canManageTenants;
   document.body.dataset.canSwitchTenants = canSwitch ? "true" : "false";
   if (button) button.hidden = !canSwitch;
-  if (title) title.textContent = tenantTitle();
+  if (title) {
+    title.textContent = state.currentTenant?.city_name || tenantTitle();
+    title.title = tenantTitle();
+  }
 }
 
 function renderTenantDialog() {
@@ -438,8 +456,11 @@ async function switchTenant(tenantSlug) {
     return;
   }
   const previousTenantSlug = apiContext.tenantSlug;
-  saveCart();
+  saveCart(state.activeStudentId, { sync: false, bumpVersion: false });
   apiContext.tenantSlug = tenantSlug;
+  resetBankData();
+  closeAccrualRulesDialog();
+  closeBankConfirmation({ restoreFocus: false });
   state.carts = new Map();
   state.loadedCartStudentIds = new Set();
   state.cartVersions = new Map();
@@ -451,15 +472,22 @@ async function switchTenant(tenantSlug) {
   state.studentLedgerErrors = new Map();
   state.studentCreateOpen = false;
   state.studentProfileId = "";
+  state.studentProfileOrigin = null;
+  state.crmImportPreview = null;
+  state.crmPreviewCity = null;
+  state.crmImportError = "";
   state.studentMutationSaving = "";
   resetAuditFeeds();
   state.adminHistory = [];
   state.adminHistoryLoaded = false;
   state.adminHistoryError = "";
   state.studentRegistrySearch = "";
-  state.studentRegistryStatusFilter = "all";
+  state.studentRegistryTeacherFilter = "";
+  state.studentAccessPolicyOpen = false;
   state.studentRegistryGroupFilter = "all";
   state.studentRegistryVisibleCount = STUDENT_REGISTRY_PAGE_SIZE;
+  state.studentRegistryBulkMode = false;
+  state.studentRegistrySelection.clear();
   state.teacherInvitations = new Map();
   closeParentInvitationPreview();
   state.teacherInvitationsLoaded = false;
@@ -470,7 +498,6 @@ async function switchTenant(tenantSlug) {
     await loadSession();
     if (applyAccessGate()) return;
     await loadCatalog();
-    await loadOpsSummary();
     if (isStaffStudentHistoryView()) await loadAdminStudents();
     if (["history", "audit"].includes(state.adminTab)) await loadAdminHistory();
     state.studentInvitations = new Map();
@@ -651,7 +678,7 @@ async function refreshAllData() {
     if (applyAccessGate()) return;
     const staff = ["teacher", "admin"].includes(state.role);
     const views = roleViews(state.role);
-    const tasks = [run("Магазин", loadCatalog), run("Сводка", loadOpsSummary)];
+    const tasks = [run("Магазин", loadCatalog)];
     if (views.includes("bank")) tasks.push(run("Банк", () => refreshWhenIdle(
       () => state.bankLoading || state.bankManagementLoading, () => loadBankData(true))));
     if (staff) tasks.push(run("Ученики", () => refreshWhenIdle(() => state.adminStudentsLoading, async () => {
@@ -677,7 +704,7 @@ async function refreshAllData() {
       () => state.teacherInvitationsLoading, () => loadTeacherInvitations(true, true))));
     if (state.availableRoles.includes("parent")) tasks.push(run("Подключения детей", () => refreshWhenIdle(
       () => state.studentInvitationsLoading, async () => {
-        await loadParentInvitations();
+        await loadParentInvitations(true);
         if ([...state.studentInvitations.values()].some((item) => item.error)) throw new Error("Не все QR-коды загружены");
       })));
     if (views.includes("broadcasts")) tasks.push(run("Рассылки", () => refreshWhenIdle(
@@ -736,10 +763,25 @@ async function refreshAllData() {
   }
 }
 
-function setView(view) {
+function writeViewHistory(view, { push = false } = {}) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("view", view);
+  const studentProfile = view === "wallet" && state.studentProfileId
+    ? { id: state.studentProfileId, tenant: apiContext.tenantSlug }
+    : null;
+  const entry = { algoView: view, studentProfile };
+  if (push) window.history.pushState(entry, "", url);
+  else window.history.replaceState(entry, "", url);
+}
+
+function setView(view, { push = false } = {}) {
   const allowedViews = roleViews(state.role);
   const nextView = allowedViews.includes(view) ? view : "dashboard";
   const previousView = state.view;
+  if (previousView === "wallet" && nextView !== "wallet" && state.studentProfileId) {
+    state.studentProfileId = "";
+    state.studentProfileOrigin = null;
+  }
   if (previousView === "games" && nextView !== "games") window.algoGames?.close();
   if (nextView === "games") {
     if (window.AlgoArcadePilot) void window.AlgoArcadePilot.render();
@@ -751,10 +793,13 @@ function setView(view) {
   if (previousView !== nextView) hideNotice();
   if (nextView !== "store") state.storeFiltersOpen = false;
   state.view = nextView;
+  if (nextView === "dashboard" && state.role === "parent") void loadParentInvitations();
+  if (["store", "cart", "orders"].includes(nextView) ||
+      (nextView === "admin" && ["products", "warehouses"].includes(state.adminTab))) {
+    void loadViewCatalog();
+  }
   if (typeof feedbackRememberNavigation === "function") feedbackRememberNavigation(nextView);
-  const url = new URL(window.location.href);
-  url.searchParams.set("view", nextView);
-  window.history.replaceState(null, "", url);
+  writeViewHistory(nextView, { push });
   document.body.dataset.activeView = nextView;
   qsa(".nav-button").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.view === nextView);
@@ -762,11 +807,6 @@ function setView(view) {
   qsa("[data-view-panel]").forEach((panel) => {
     panel.classList.toggle("is-active", panel.dataset.viewPanel === nextView);
   });
-  const mobileMoreButton = qs("#mobileMoreButton");
-  mobileMoreButton?.classList.toggle(
-    "is-active",
-    ["wallet", "bank", "report", "accrual", "broadcasts", "admin", "help"].includes(nextView),
-  );
   closeMobileMorePanel();
   renderMobileNavigation();
   if (previousView !== nextView && window.matchMedia("(max-width: 640px)").matches) {
@@ -787,6 +827,10 @@ function setView(view) {
     renderLedger();
     if (isStaffStudentHistoryView()) void loadAdminStudents();
   }
+  if (nextView === "admin" && ["history", "audit"].includes(state.adminTab)) {
+    void loadAdminHistory();
+  }
+  if (nextView === "admin" && state.adminTab === "settings") renderAdminPanel();
   if (nextView === "bank" && typeof loadBankData === "function") {
     renderBankView();
     void loadBankData();
@@ -831,9 +875,18 @@ function renderChildSwitcher() {
     bar.innerHTML = "";
     return;
   }
+  const active = roleStudents.find((item) => item.id === state.activeStudentId) || roleStudents[0];
+  const count = cartCountForStudent(active.id);
+  const open = bar.dataset.selectedChild === active.id && bar.querySelector("details")?.open;
+  const selecting = bar.contains(document.activeElement);
+  bar.dataset.selectedChild = active.id;
   bar.innerHTML = `
-    <span class="child-switcher-label">Ребенок</span>
-    <div class="child-switcher-scroll">
+    <details class="child-switcher-picker" ${open ? "open" : ""}>
+      <summary aria-label="Выбор ребёнка. Сейчас выбран профиль ${escapeHtml(active.name)}">
+        <span>${escapeHtml(active.name)}</span>${count ? `<b aria-label="Товаров в корзине: ${count}">${count}</b>` : ""}
+        <i data-lucide="chevron-down" aria-hidden="true"></i>
+      </summary>
+      <div class="child-switcher-options" role="group" aria-label="Дети">
       ${roleStudents
         .map((student) => {
           const count = cartCountForStudent(student.id);
@@ -849,17 +902,34 @@ function renderChildSwitcher() {
             </button>`;
         })
         .join("")}
-    </div>`;
-  const scroller = bar.querySelector(".child-switcher-scroll");
-  const activeButton = scroller?.querySelector(".child-switcher-button.is-active");
-  if (scroller && activeButton) {
-    const left = activeButton.offsetLeft - (scroller.clientWidth - activeButton.offsetWidth) / 2;
-    scroller.scrollLeft = Math.max(left, 0);
+      </div>
+    </details>`;
+  if (selecting) bar.querySelector("summary")?.focus({ preventScroll: true });
+}
+
+document.addEventListener("pointerdown", (event) => {
+  const picker = qs(".child-switcher-picker[open]");
+  if (picker && !picker.contains(event.target)) picker.open = false;
+});
+
+document.addEventListener("keydown", (event) => {
+  const picker = qs(".child-switcher-picker[open]");
+  if (event.key === "Escape" && picker?.contains(document.activeElement)) {
+    picker.open = false;
+    picker.querySelector("summary")?.focus();
+    event.preventDefault();
   }
+});
+
+function usesTeacherMobileNavigation() {
+  return state.role === "teacher" && primaryStaffRole() === "teacher";
 }
 
 function mobilePrimaryViews() {
   const allowed = roleViews(state.role);
+  if (usesTeacherMobileNavigation()) {
+    return ["dashboard", "accrual", "feedback"].filter((view) => allowed.includes(view));
+  }
   if (localDemoHost && window.ALGO_GAMES_PROTOTYPE && apiContext.demoMode &&
       ["student", "parent"].includes(state.role)) {
     return ["dashboard", "games", "store", "orders"].filter(view => allowed.includes(view));
@@ -878,10 +948,13 @@ function navButtonMarkup(view, className = "") {
   const meta = VIEW_META[view];
   if (!meta) return "";
   const count = view === "cart" ? cartCount() : 0;
+  const shortFeedback = view === "feedback" && usesTeacherMobileNavigation();
+  const label = navigationLabel(view);
+  const shortLabel = shortFeedback ? "ОС" : view === "admin" ? "Город" : label;
   return `
-    <button class="nav-button ${className} ${state.view === view ? "is-active" : ""}" type="button" data-view="${view}">
+    <button class="nav-button ${className} ${state.view === view ? "is-active" : ""}" type="button" data-view="${view}" aria-label="${label}">
       <span class="mobile-nav-icon" aria-hidden="true"><i data-lucide="${meta.icon}"></i></span>
-      <span>${navigationLabel(view)}</span>
+      <span>${shortLabel}</span>
       ${view === "cart" ? `<span class="mobile-nav-count" data-cart-count ${count ? "" : "hidden"}>${count}</span>` : ""}
     </button>`;
 }
@@ -891,14 +964,20 @@ function renderMobileNavigation() {
   const actions = qs("#mobileMoreActions");
   const tenant = qs("#mobileMoreTenant");
   if (!nav || !actions) return;
+  const teacherNavigation = usesTeacherMobileNavigation();
   const primary = mobilePrimaryViews();
   const allowed = roleViews(state.role);
-  const secondary = [...new Set(allowed.filter((view) => !primary.includes(view)))];
-  nav.innerHTML = `${primary.map((view) => navButtonMarkup(view)).join("")}
-    <button id="mobileMoreButton" class="nav-button ${secondary.includes(state.view) ? "is-active" : ""}" type="button" data-mobile-more>
+  const moreOrder = teacherNavigation ? ["wallet", "store", "orders", ...allowed] : allowed;
+  const secondary = [...new Set(moreOrder.filter((view) => allowed.includes(view) && !primary.includes(view)))];
+  const moreActive = secondary.includes(state.view);
+  document.body.classList.toggle("teacher-mobile-navigation", teacherNavigation);
+  const moreButton = `
+    <button id="mobileMoreButton" class="nav-button ${moreActive ? "is-active" : ""}" type="button" data-mobile-more
+      aria-controls="mobileMorePanel" aria-expanded="false">
       <span class="mobile-nav-icon" aria-hidden="true"><i data-lucide="menu"></i></span>
       <span>Ещё</span>
     </button>`;
+  nav.innerHTML = primary.map((view) => navButtonMarkup(view)).join("") + moreButton;
   actions.innerHTML = secondary
     .map((view) => {
       const meta = VIEW_META[view];
@@ -910,7 +989,11 @@ function renderMobileNavigation() {
           <i class="mobile-more-action-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
         </button>`;
     })
-    .join("");
+    .join("") + (apiContext.maxUserId && ["teacher", "admin"].includes(state.role)
+      ? `<button class="mobile-more-action" type="button" data-start-staff-guide>
+           <span class="mobile-more-action-icon" aria-hidden="true"><i data-lucide="book-open"></i></span>
+           <span class="mobile-more-action-label">Гайд по кабинету</span>
+         </button>` : "");
   if (tenant) tenant.textContent = ["teacher", "admin"].includes(state.role) ? tenantTitle() : "";
   refreshIcons();
 }
@@ -938,6 +1021,10 @@ function setRole(role) {
   const roleChanged = state.role !== role;
   state.role = role;
   if (roleChanged) {
+    closeCheckoutDialog();
+    closeProductDialog();
+    closeOrderDialog();
+    closeBankConfirmation({ restoreFocus: false });
     closeParentInvitationPreview();
     state.studentGroupFilter = "all";
     state.accrualGroup = "";
@@ -953,6 +1040,7 @@ function setRole(role) {
     ? state.activeStudentId
     : roleStudents[0]?.id || "";
   changeActiveStudent(nextStudentId);
+  if (roleChanged && ["parent", "student"].includes(role)) void loadServerCart(nextStudentId);
   document.body.dataset.activeRole = role;
   const allowedViews = roleViews(role);
   qsa(".nav-button[data-view]").forEach((button) => {
@@ -975,16 +1063,7 @@ function setRole(role) {
   }
   renderAll();
   if (
-    !apiContext.demoMode &&
-    !state.opsSummaryLoaded &&
-    role === "admin"
-  ) {
-    loadOpsSummary()
-      .then(renderAdminPanel)
-      .catch((error) => console.warn(error));
-  }
-  if (
-    role === "parent" &&
+    role === "parent" && state.view === "dashboard" &&
     !state.studentInvitationsLoaded &&
     !state.studentInvitationsLoading
   ) {
@@ -1005,6 +1084,7 @@ function closeMobileMorePanel() {
   const backdrop = qs("#mobileMoreBackdrop");
   if (panel) panel.hidden = true;
   if (backdrop) backdrop.hidden = true;
+  qsa("[data-mobile-more]").forEach((button) => button.setAttribute("aria-expanded", "false"));
   document.body.classList.remove("mobile-more-open");
 }
 
@@ -1015,6 +1095,7 @@ function toggleMobileMorePanel() {
   const willOpen = panel.hidden;
   panel.hidden = !willOpen;
   if (backdrop) backdrop.hidden = !willOpen;
+  qsa("[data-mobile-more]").forEach((button) => button.setAttribute("aria-expanded", String(willOpen)));
   document.body.classList.toggle("mobile-more-open", willOpen);
   if (willOpen) qs("#closeMobileMoreButton")?.focus();
 }
@@ -1045,6 +1126,23 @@ function renderStatus() {
   const roleStudents = studentsForCurrentRole();
   const linkedCount = roleStudents.length;
   const statusStrip = qs(".status-strip");
+  const guideButton = qs("#openStaffGuide");
+  if (guideButton) guideButton.hidden = !isStaff || !apiContext.maxUserId || apiContext.demoMode;
+  const rolePicker = qs("#workspaceRole");
+  if (rolePicker) {
+    const labels = { parent: "Семейный кабинет", student: "Кабинет ученика",
+      teacher: "Кабинет преподавателя", admin: "Кабинет администратора" };
+    const roles = state.availableRoles.filter((role) => labels[role]);
+    rolePicker.hidden = apiContext.demoMode || roles.length < 2;
+    if (!rolePicker.hidden) {
+      const signature = roles.join(",");
+      if (signature !== rolePicker.dataset.roles) {
+        rolePicker.replaceChildren(...roles.map((role) => new Option(labels[role], role)));
+        rolePicker.dataset.roles = signature;
+      }
+      rolePicker.value = state.role;
+    }
+  }
   const studentContext = qs("#studentContext");
   if (studentContext) {
     studentContext.hidden = true;
@@ -1061,18 +1159,14 @@ function renderStatus() {
   if (balancePanel) balancePanel.hidden = isStaff;
   const profileLabel = qs(".status-profile-label");
   if (profileLabel) {
-    profileLabel.textContent = {
-      student: "Профиль ученика",
-      parent: "Профиль родителя",
-      teacher: "Рабочий профиль",
-      admin: "Рабочий профиль",
-    }[state.role] || "Профиль";
+    profileLabel.hidden = isStaff;
+    if (!isStaff) profileLabel.textContent = state.role === "parent" ? "Профиль родителя" : "Профиль ученика";
   }
-  const statusTenant = qs("#statusTenantTitle");
-  if (statusTenant) {
-    statusTenant.hidden = !isStaff;
-    statusTenant.textContent = isStaff ? tenantTitle() : "";
-  }
+  qs("#statusStaffMeta").hidden = !isStaff;
+  qs("#statusRoleTitle").textContent = profileRole;
+  qs("#statusTenantTitle").textContent = state.currentTenant?.city_name || "";
+  qs("#editableProfileName").textContent = accountName || staffRoleLabel(primaryRole);
+  qs("#editTeacherProfileButton").setAttribute("aria-label", `Изменить ФИО: ${accountName || staffRoleLabel(primaryRole)}`);
   const labels = {
     student: student ? `${student.name}, ученик` : "Ученик",
     parent: accountName
@@ -1080,8 +1174,8 @@ function renderStatus() {
       : linkedCount > 0
         ? `Родитель, ${linkedCount} учен.`
         : "Родитель",
-    teacher: accountName ? `${accountName}, ${profileRole}` : staffRoleLabel(primaryRole),
-    admin: accountName ? `${accountName}, ${profileRole}` : staffRoleLabel(primaryRole),
+    teacher: accountName || staffRoleLabel(primaryRole),
+    admin: accountName || staffRoleLabel(primaryRole),
   };
 
   state.balance = student?.balance || 0;
@@ -1094,7 +1188,7 @@ function renderStatus() {
       wallet: "История ученика",
     }[state.view] || "Ученик";
   }
-  qs("#balanceValue").textContent = state.balance;
+  qs("#balanceValue").textContent = state.balance.toLocaleString("ru-RU");
   qsa('.nav-button[data-view="wallet"] span:not([aria-hidden])').forEach((walletNavLabel) => {
     walletNavLabel.textContent = navigationLabel("wallet");
   });
@@ -1120,8 +1214,8 @@ function renderStatus() {
     },
     parent: {
       kicker: "Семейный кабинет",
-      title: firstName ? `Результаты и награды: ${firstName}` : "Результаты детей",
-      text: "Переключайтесь между детьми и следите за заказами.",
+      title: student?.name || "Семейный кабинет",
+      text: student?.group || "",
     },
     teacher: {
       kicker: "",
@@ -1180,18 +1274,27 @@ function renderStatus() {
     const actions = state.role === "teacher"
       ? [
           ["accrual", "circle-plus", "Начислить AC"],
-          ["orders", "package-check", "Заказы учеников"],
+          ["orders", "package-check", "К выдаче", "order"],
+          ...(canAccessFeedback() ? [["feedback", "message-square-text", "Обратная связь"]] : []),
         ]
       : [];
     taskActions.hidden = actions.length === 0;
     taskActions.innerHTML = actions
       .map(
         ([view, icon, label, actionType], index) => `
-          <button class="${index === 0 ? "primary-action" : "secondary-action"}" type="button" ${actionType === "ops" ? `data-ops-jump="${view}"` : `data-view-jump="${view}"`}>
+          <button class="${index === 0 ? "primary-action" : "secondary-action"}" type="button" ${actionType === "order" ? 'data-order-status="to_issue"' : `data-view-jump="${view}"`}>
             <i data-lucide="${icon}"></i><span>${label}</span>
           </button>`,
       )
       .join("");
+    if (state.role === "parent" && student) {
+      const recent = ordersForCurrentRole().filter((order) => order.studentId === student.id && isOpenOrderStatus(order.rawStatus))
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+      taskActions.hidden = !recent;
+      if (recent) taskActions.innerHTML = `<button type="button" class="secondary-action family-recent-order" data-open-order="${escapeHtml(recent.backendId || recent.id)}">
+        <i data-lucide="package-check" aria-hidden="true"></i><span><strong>Заказ №${escapeHtml(recent.id)}</strong>
+        <small>${escapeHtml(orderDisplayStatus(recent))}</small></span><i data-lucide="chevron-right" aria-hidden="true"></i></button>`;
+    }
   }
   qs("#dashboardOrdersTitle").textContent = {
     student: "Мои заказы",
@@ -1219,7 +1322,7 @@ function renderStatus() {
 
   const groupFilter = qs("#studentGroupFilter");
   if (groupFilter) {
-    groupFilter.hidden = state.role === "student";
+    groupFilter.hidden = ["student", "parent"].includes(state.role);
     const groups = studentGroups();
     if (state.studentGroupFilter !== "all" && !groups.includes(state.studentGroupFilter)) {
       state.studentGroupFilter = "all";
@@ -1229,7 +1332,19 @@ function renderStatus() {
       ...groups.map((group) => `<option value="${escapeHtml(group)}">${escapeHtml(group)}</option>`),
     ].join("");
     groupFilter.value = state.studentGroupFilter;
+    renderTeacherGroupActions();
   }
   renderChildSwitcher();
   refreshIcons();
+}
+
+function renderTeacherGroupActions() {
+  const container = qs("#teacherGroupActions");
+  if (!container) return;
+  const group = state.studentGroupFilter;
+  container.hidden = primaryStaffRole() !== "teacher" || !group || group === "all";
+  container.innerHTML = container.hidden ? "" : [
+    ["accrual", "Начислить"], ["qr", "QR-коды"],
+    ...(canAccessFeedback() ? [["feedback", "Обратная связь"]] : []),
+  ].map(([action, label]) => `<button class="secondary-action" type="button" data-teacher-group-action="${action}">${label}</button>`).join("");
 }

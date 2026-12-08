@@ -87,7 +87,9 @@ def test_touch_aim_release_cancel_and_new_board_fit_on_webkit(arcade, width, hei
       },options);
     }""")
     page.locator('.game-card[data-game="drop"]').click()
-    assert page.locator(".arcade-menu-art canvas").is_visible()
+    cover = page.locator(".arcade-menu-art img")
+    cover.wait_for()
+    page.wait_for_function("document.querySelector('.arcade-menu-art img')?.naturalWidth > 0")
     page.locator('[data-mode="practice"]').click()
     assert page.locator("[data-arena]").count() == 8
     arena = {320: "arch", 390: "wave", 1440: "saddle"}[width]

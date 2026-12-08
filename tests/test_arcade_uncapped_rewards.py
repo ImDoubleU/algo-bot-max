@@ -29,12 +29,12 @@ def test_all_lifetime_rewards_and_a_prize_can_be_credited_on_the_same_day(store)
                     claimed=True,
                 )
         store._credit(db, "p1")
-    assert store.profile("p1")["balance"] == 368
+    assert store.profile("p1")["balance"] == 391
     with store.db() as db:
         store._award(db, "p1", "podium", "season", "prize", 100, "First place", claimed=True)
-    assert store.profile("p1")["balance"] == 468
-    assert len(store.profile("p1")["awards"]) == 65
-    assert ArcadeStore(store.path, store.clock).profile("p1")["balance"] == 468
+    assert store.profile("p1")["balance"] == 491
+    assert len(store.profile("p1")["awards"]) == 69
+    assert ArcadeStore(store.path, store.clock).profile("p1")["balance"] == 491
     assert store.profile("p2")["balance"] == 0
 
 

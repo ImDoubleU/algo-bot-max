@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import select
@@ -13,11 +13,12 @@ from app.bot.keyboards import (
     inline_keyboard_with_main_menu,
     miniapp_button,
 )
-from app.bot.max_client import MaxApiClient, MaxApiError
+from app.bot.max_client import MaxApiClient
 from app.core.config import get_settings, is_placeholder
 from app.models.account import MaxAccount
+from app.models.audit import AuditLog
 from app.models.enums import OrderStatus, StudentAccessStatus
-from app.models.store import Order, Product, WarehouseInventory
+from app.models.store import Order, OrderNotification, Product, WarehouseInventory
 from app.models.student import Student, StudentAccessLink
 from app.models.tenant import Tenant
 from app.services.staff_notifications import staff_notification_user_ids
@@ -32,9 +33,9 @@ def _order_status_text(status: OrderStatus) -> str:
         OrderStatus.CREATED: "Заказ оформлен",
         OrderStatus.RESERVED: "Зарезервирован",
         OrderStatus.AWAITING_DELIVERY: "Ожидает доставки",
-        OrderStatus.DELIVERED_TO_VENUE: "Доставлен на площадку",
-        OrderStatus.TRANSFERRED_TO_TEACHER: "Учитель получил заказ",
-        OrderStatus.CANCELLED: "Заказ отменен",
+        OrderStatus.DELIVERED_TO_VENUE: "На площадке",
+        OrderStatus.TRANSFERRED_TO_TEACHER: "У преподавателя",
+        OrderStatus.CANCELLED: "Заказ отменён",
         OrderStatus.ISSUED_TO_STUDENT: "Заказ передан ученику",
         OrderStatus.RETURNED: "Возврат оформлен",
     }.get(status, status.value)
@@ -77,7 +78,7 @@ def _order_message(
     if order.status == OrderStatus.CREATED:
         message = "Заказ принят в работу. О готовности сообщим отдельным уведомлением."
     if order.status == OrderStatus.CANCELLED:
-        message = "Заказ отменен, астрокоины возвращены на баланс."
+        message = "Астрокоины вернулись на баланс."
     if order.status == OrderStatus.AWAITING_DELIVERY:
         message = "Склад выбран. Заказ собирают и доставят на площадку."
     if order.status == OrderStatus.DELIVERED_TO_VENUE:
@@ -87,7 +88,7 @@ def _order_message(
     if is_digital_delivery:
         message = (
             "Код находится в приложении. Откройте раздел «Заказы», выберите "
-            "«Получены» и нажмите на заказ."
+            "«Выполнены» и нажмите на заказ."
         )
     elif is_account_delivery:
         message = "Заказ выполнен по указанным вами данным. Подробности — в карточке заказа."
@@ -130,53 +131,6 @@ async def _recipient_user_ids(
     )
 
 
-async def _deliver_order_notification(
-    *,
-    user_ids: set[int],
-    tenant_slug: str,
-    text: str,
-    button_label: str,
-    instruction_attachment: dict | None = None,
-) -> None:
-    settings = get_settings()
-    client = MaxApiClient(
-        settings.max_bot_token or "",
-        settings.max_api_base,
-        timeout_seconds=settings.max_api_timeout_seconds,
-        poll_timeout_seconds=settings.max_poll_timeout_seconds,
-    )
-
-    async def send(user_id: int) -> None:
-        miniapp_url = build_miniapp_url(
-            user_id=user_id,
-            tenant_slug=tenant_slug,
-            view="orders",
-        )
-        rows = [[miniapp_button(button_label, miniapp_url)]] if miniapp_url else []
-        attachments = inline_keyboard_with_main_menu(rows)
-        if instruction_attachment:
-            attachments.insert(0, instruction_attachment)
-        for attempt in range(5):
-            try:
-                await asyncio.to_thread(
-                    client.send_message, text=text, attachments=attachments, user_id=user_id,
-                )
-                break
-            except MaxApiError as exc:
-                if (not instruction_attachment or "attachment.not.ready" not in str(exc)
-                        or attempt == 4):
-                    raise
-                await asyncio.sleep(2 ** attempt)
-
-    results = await asyncio.gather(*(send(user_id) for user_id in user_ids), return_exceptions=True)
-    for user_id, result in zip(user_ids, results, strict=True):
-        if isinstance(result, Exception):
-            logger.warning(
-                "Не удалось отправить MAX-уведомление пользователю %s: %s",
-                user_id,
-                result,
-            )
-
 
 async def _tenant_customer_user_ids(db: AsyncSession, *, tenant_id: UUID) -> set[int]:
     tenant = await db.scalar(select(Tenant).where(Tenant.id == tenant_id))
@@ -210,6 +164,7 @@ def _schedule_direct_notification(
     button_label: str,
     product_id: str | None = None,
     image_url: str | None = None,
+    launch_payload: str | None = None,
 ) -> None:
     if not user_ids:
         return
@@ -230,7 +185,10 @@ def _schedule_direct_notification(
                 view=view,
                 product_id=product_id,
             )
-            rows = [[miniapp_button(button_label, miniapp_url)]] if miniapp_url else []
+            rows = (
+                [[miniapp_button(button_label, miniapp_url, payload=launch_payload)]]
+                if miniapp_url else []
+            )
             attachments = inline_keyboard_with_main_menu(rows)
             if image_url:
                 attachments.insert(0, {"type": "image", "payload": {"url": image_url}})
@@ -269,6 +227,7 @@ async def schedule_staff_notification(
     view: str = "dashboard",
     button_label: str = "Открыть Algo MAX",
     exclude_user_id: int | None = None,
+    launch_payload: str | None = None,
 ) -> None:
     settings = get_settings()
     if not settings.max_order_notifications_enabled or is_placeholder(settings.max_bot_token):
@@ -296,6 +255,7 @@ async def schedule_staff_notification(
         text=_notification_text(title, message=message, facts=facts or []),
         view=view,
         button_label=button_label,
+        launch_payload=launch_payload,
     )
 
 
@@ -321,6 +281,18 @@ async def schedule_staff_order_notification(
         facts.append(("Изменил", actor_name))
     if extra_facts:
         facts.extend(extra_facts)
+    if event_key not in {"orders.insufficient_stock", "orders.problem"}:
+        if not order_notifications_enabled():
+            return
+        recipients = await staff_notification_user_ids(db, tenant_id=tenant.id, event_key=event_key)
+        if exclude_user_id is not None:
+            recipients.discard(exclude_user_id)
+        await _enqueue_order_notification(
+            db, order=order, user_ids=recipients, event_key=event_key,
+            message=_notification_text(title, message=message, facts=facts),
+            button_label="Открыть заказы",
+        )
+        return
     await schedule_staff_notification(
         db,
         tenant=tenant,
@@ -330,6 +302,7 @@ async def schedule_staff_order_notification(
         facts=facts,
         view="orders",
         button_label="Открыть заказы",
+        launch_payload=f"order_{order.id}",
         exclude_user_id=exclude_user_id,
     )
 
@@ -456,43 +429,129 @@ async def schedule_order_notification(
     issued_codes: list[str] | None = None,
     instruction_attachment: dict | None = None,
 ) -> None:
-    settings = get_settings()
-    if not settings.max_order_notifications_enabled or is_placeholder(settings.max_bot_token):
+    if not order_notifications_enabled():
         return
+    user_ids = await _recipient_user_ids(db, tenant=tenant, student=student)
+    message = _order_message(
+        order=order, student=student, balance_after=balance_after, issued_codes=issued_codes,
+    )
+    if instruction_attachment:
+        message += "\n\nИнструкция доступна в карточке заказа."
+    await _enqueue_order_notification(
+        db, order=order, user_ids=user_ids, event_key="customer", message=message,
+        button_label="Открыть заказ", attachment=instruction_attachment,
+    )
 
-    try:
-        user_ids = await _recipient_user_ids(
-            db,
-            tenant=tenant,
-            student=student,
-        )
-    except Exception as exc:
-        logger.warning("Не удалось определить получателей MAX-уведомления: %s", exc)
-        return
+
+async def _enqueue_order_notification(
+    db: AsyncSession, *, order: Order, user_ids: set[int], event_key: str,
+    message: str, button_label: str, attachment: dict | None = None,
+) -> None:
     if not user_ids:
         return
+    scheduled = set(await db.scalars(select(OrderNotification.max_user_id).where(
+        OrderNotification.order_id == order.id,
+        OrderNotification.order_status == order.status.value,
+        OrderNotification.event_key == event_key,
+        OrderNotification.max_user_id.in_(user_ids),
+    )))
+    now = datetime.now(UTC)
+    for user_id in user_ids - scheduled:
+        db.add(OrderNotification(
+            order_id=order.id,
+            order_status=order.status.value,
+            event_key=event_key,
+            max_user_id=user_id,
+            message=message,
+            button_label=button_label,
+            attachment=attachment,
+            next_attempt_at=now,
+        ))
 
-    task = asyncio.create_task(
-        _deliver_order_notification(
-            user_ids=user_ids,
-            tenant_slug=tenant.slug,
-            text=_order_message(
-                order=order,
-                student=student,
-                balance_after=balance_after,
-                issued_codes=issued_codes,
-            ) + ("\n\nИнструкция приложена к сообщению и доступна в карточке заказа."
-                 if instruction_attachment else ""),
-            button_label=(
-                "Открыть приложение"
-                if order.status == OrderStatus.ISSUED_TO_STUDENT and issued_codes
-                else "Открыть заказ"
-            ),
-            instruction_attachment=instruction_attachment,
-        )
+
+def order_notifications_enabled() -> bool:
+    settings = get_settings()
+    return settings.max_order_notifications_enabled and not is_placeholder(settings.max_bot_token)
+
+
+async def deliver_next_order_notification(
+    db: AsyncSession, client: MaxApiClient, *, now: datetime | None = None,
+) -> bool:
+    now = now or datetime.now(UTC)
+    notice = await db.scalar(select(OrderNotification).where(
+        OrderNotification.processed_at.is_(None),
+        OrderNotification.next_attempt_at <= now,
+    ).order_by(OrderNotification.next_attempt_at, OrderNotification.id).limit(1).with_for_update(skip_locked=True))
+    if notice is None:
+        return False
+
+    order = await db.get(Order, notice.order_id)
+    tenant = await db.get(Tenant, order.tenant_id)
+    student = await db.get(Student, order.student_id)
+    if notice.event_key == "customer":
+        recipients = await _recipient_user_ids(db, tenant=tenant, student=student)
+    else:
+        recipients = await staff_notification_user_ids(db, tenant_id=tenant.id, event_key=notice.event_key)
+    outcome = "sent"
+    if notice.max_user_id not in recipients or order.status.value != notice.order_status:
+        outcome = "skipped"
+        notice.processed_at = now
+        notice.last_error = "recipient_unavailable" if notice.max_user_id not in recipients else "order_status_changed"
+    else:
+        url = build_miniapp_url(user_id=notice.max_user_id, tenant_slug=tenant.slug, view="orders")
+        rows = [[miniapp_button(notice.button_label, url, payload=f"order_{order.id}")]] if url else []
+        attachments = inline_keyboard_with_main_menu(rows)
+        if notice.attachment:
+            attachments.insert(0, notice.attachment)
+        notice.attempts += 1
+        try:
+            await asyncio.to_thread(
+                client.send_message, text=notice.message, attachments=attachments, user_id=notice.max_user_id,
+            )
+        except Exception as error:
+            notice.last_error = type(error).__name__
+            if notice.attachment and notice.attempts >= 3:
+                # The full instruction remains available on the order even if MAX invalidates the upload.
+                notice.attachment = None
+            if notice.attempts < 8:
+                notice.next_attempt_at = now + timedelta(seconds=min(1800, 10 * 2 ** notice.attempts))
+                await db.commit()
+                return True
+            notice.processed_at = now
+            outcome = "failed"
+        else:
+            notice.processed_at = notice.delivered_at = now
+            notice.last_error = None
+    notice.attachment = None
+    db.add(AuditLog(
+        tenant_id=tenant.id, action=f"order_notification.{outcome}", entity_type="order",
+        entity_id=str(order.id), payload={
+            "order_number": order.order_number, "student_id": str(student.id),
+            "status": notice.order_status, "attempts": notice.attempts,
+            "notification_event": notice.event_key, "outcome": "error" if outcome == "failed" else "success",
+            "recipient_max_id": notice.max_user_id, "last_error": notice.last_error,
+        },
+    ))
+    await db.commit()
+    return True
+
+
+async def order_notification_loop() -> None:
+    from app.db.session import AsyncSessionLocal
+
+    settings = get_settings()
+    client = MaxApiClient(
+        settings.max_bot_token or "", settings.max_api_base,
+        timeout_seconds=settings.max_api_timeout_seconds,
     )
-    _background_tasks.add(task)
-    task.add_done_callback(_log_notification_task_error)
+    while True:
+        handled = False
+        try:
+            async with AsyncSessionLocal() as db:
+                handled = await deliver_next_order_notification(db, client)
+        except Exception:
+            logger.exception("Order notification worker failed")
+        await asyncio.sleep(.2 if handled else 4)
 
 
 def _log_notification_task_error(task: asyncio.Task[None]) -> None:

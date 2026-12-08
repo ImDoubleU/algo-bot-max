@@ -48,8 +48,9 @@ def test_phone_menus_and_playfields_stay_inside_visible_window(arcade, size, req
             page.locator("[data-practice-start]").first.click()
         if game == "typing":
             page.locator(".typing-input").press_sequentially("a")
-        page.wait_for_function("document.querySelector('#gameClock b')?.textContent.length>0")
-        assert page.locator("#gameClock").is_visible(), game
+        clock = page.locator("#gameClock:visible, [data-summit-clock]:visible, [data-sort-route-clock]:visible")
+        clock.first.wait_for()
+        assert clock.first.inner_text().strip(), game
         page.wait_for_timeout(120)
         m = page.locator(".game-dialog").evaluate("""d=>{
           const s=d.querySelector('.game-stage'), f=s.querySelector('.arcade-canvas-frame');
@@ -98,8 +99,16 @@ def test_late_memory_and_sort_boards_fit_small_phone(arcade):
     for game, board in [("memory", ".memory-grid"), ("sort", ".sort-tubes")]:
         page.locator(f'.game-card[data-game="{game}"]').click()
         page.locator('[data-mode="practice"]').click()
+        if page.locator("[data-practice-start]").count():
+            page.locator("[data-practice-start]").first.click()
         page.locator(board).wait_for()
         page.wait_for_timeout(150)
-        assert page.locator(".game-stage").evaluate("s=>s.scrollHeight<=s.clientHeight+1"), game
+        layout = page.locator(".game-stage").evaluate("""s => ({
+          height: s.clientHeight,
+          content: s.scrollHeight,
+          children: [...s.querySelectorAll('.sort-game > :not([hidden]), .sort-glass')]
+            .map(n => [n.className, Math.round(n.getBoundingClientRect().height)])
+        })""")
+        assert layout["content"] <= layout["height"] + 1, (game, layout)
         page.locator(".game-close").click()
         page.locator(".game-dialog").wait_for(state="detached")

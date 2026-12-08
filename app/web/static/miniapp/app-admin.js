@@ -116,49 +116,50 @@ function studentCreateEditor() {
   `;
 }
 
-function studentAccessPolicyEditor() {
-  if (!["superadmin", "partner_director"].includes(primaryStaffRole())) return "";
+function canEditStudentAccessPolicy() {
+  return canManageStudentRecords();
+}
+
+function studentAccessPolicyEditor({ embedded = false } = {}) {
+  if (!canEditStudentAccessPolicy()) return "";
   const policy = state.studentAccessPolicy || {};
+  const prefix = embedded ? "city-" : "";
   return `
-    <section class="student-access-policy">
-      <div class="student-access-policy-heading">
-        <span class="student-access-policy-icon"><i data-lucide="calendar-clock"></i></span>
-        <span>
-          <strong>Доступ после выбытия</strong>
-          <small>Баланс, заказы и привязки сохраняются. При возвращении ученик продолжит с прежними данными.</small>
-        </span>
-      </div>
-      <form id="studentAccessPolicyForm" class="student-access-policy-form">
+    <div id="${prefix}studentAccessPolicyEditor" class="${embedded ? "city-access-editor" : "student-access-policy"}" ${embedded || state.studentAccessPolicyOpen ? "" : "hidden"}>
+      ${embedded ? "" : "<h4>Доступ после выбытия</h4>"}
+      <form id="${prefix}studentAccessPolicyForm" class="student-access-policy-form" data-student-access-policy-form>
         <label>
-          <span>Срок доступа, дней</span>
-          <input id="departedAccessDays" type="number" min="1" max="365" inputmode="numeric" value="${Number(policy.departedAccessDays || 30)}" required />
+          <span>${embedded ? "Дней доступа" : "Срок доступа, дней"}</span>
+          <input id="${prefix}departedAccessDays" name="departed_access_days" type="number" min="1" max="365" inputmode="numeric" value="${Number(policy.departedAccessDays || 30)}" required />
         </label>
         <label>
           <span>Пауза с</span>
-          <input id="studentAccessFreezeFrom" type="date" value="${escapeHtml(policy.freezeFrom || "")}" />
+          <input id="${prefix}studentAccessFreezeFrom" name="freeze_from" type="date" value="${escapeHtml(policy.freezeFrom || "")}" />
         </label>
         <label>
           <span>Пауза до</span>
-          <input id="studentAccessFreezeUntil" type="date" value="${escapeHtml(policy.freezeUntil || "")}" />
+          <input id="${prefix}studentAccessFreezeUntil" name="freeze_until" type="date" value="${escapeHtml(policy.freezeUntil || "")}" />
         </label>
         <div class="student-access-policy-actions">
-          <button class="text-action" type="button" data-clear-access-freeze ${policy.freezeFrom || policy.freezeUntil ? "" : "disabled"}>Очистить даты</button>
+          <button class="text-action" type="button" data-clear-access-freeze>Очистить даты</button>
           <button class="primary-action" type="submit" ${state.studentAccessPolicySaving ? "disabled" : ""}>
             ${state.studentAccessPolicySaving ? '<span class="button-spinner" aria-hidden="true"></span> Сохраняем' : "Сохранить"}
           </button>
         </div>
       </form>
-      <p>Дни внутри указанного периода не расходуют срок доступа. Например, пауза до 31 августа переносит оставшиеся дни на сентябрь.</p>
-    </section>
+    </div>
   `;
 }
 
 async function saveStudentAccessPolicy(event) {
   event.preventDefault();
-  if (state.studentAccessPolicySaving || !apiContext.maxUserId) return;
-  const departedAccessDays = Number(qs("#departedAccessDays")?.value || 0);
-  const freezeFrom = qs("#studentAccessFreezeFrom")?.value || "";
-  const freezeUntil = qs("#studentAccessFreezeUntil")?.value || "";
+  if (state.studentAccessPolicySaving || !apiContext.maxUserId || !canEditStudentAccessPolicy()) return;
+  const form = event.target;
+  const tenantSlug = apiContext.tenantSlug;
+  const fields = form.elements;
+  const departedAccessDays = Number(fields.departed_access_days.value);
+  const freezeFrom = fields.freeze_from.value;
+  const freezeUntil = fields.freeze_until.value;
   if (!Number.isInteger(departedAccessDays) || departedAccessDays < 1 || departedAccessDays > 365) {
     showNotice("Укажите срок от 1 до 365 дней", "danger");
     return;
@@ -173,14 +174,16 @@ async function saveStudentAccessPolicy(event) {
   }
 
   state.studentAccessPolicySaving = true;
-  renderStudentRegistry();
+  const submit = form.querySelector('[type="submit"]');
+  submit.disabled = true;
+  submit.textContent = "Сохраняем";
   try {
     const response = await apiFetch("/api/v1/miniapp/students/access-policy", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         max_user_id: Number(apiContext.maxUserId),
-        tenant_slug: apiContext.tenantSlug || undefined,
+        tenant_slug: tenantSlug || undefined,
         departed_access_days: departedAccessDays,
         freeze_from: freezeFrom || null,
         freeze_until: freezeUntil || null,
@@ -188,17 +191,29 @@ async function saveStudentAccessPolicy(event) {
     });
     if (!response.ok) throw new Error(await parseApiError(response));
     const result = await response.json();
+    if (tenantSlug !== apiContext.tenantSlug) return;
     state.studentAccessPolicy = {
       departedAccessDays: Number(result.departed_access_days || 30),
       freezeFrom: result.freeze_from || "",
       freezeUntil: result.freeze_until || "",
     };
+    for (const otherForm of qsa("[data-student-access-policy-form]")) {
+      if (otherForm === form) continue;
+      otherForm.elements.departed_access_days.value = state.studentAccessPolicy.departedAccessDays;
+      otherForm.elements.freeze_from.value = state.studentAccessPolicy.freezeFrom;
+      otherForm.elements.freeze_until.value = state.studentAccessPolicy.freezeUntil;
+    }
     showNotice("Настройки доступа сохранены");
   } catch (error) {
-    showNotice(error.message || "Не удалось сохранить настройки доступа", "danger");
+    if (tenantSlug === apiContext.tenantSlug) {
+      showNotice(error.message || "Не удалось сохранить настройки доступа", "danger");
+    }
   } finally {
     state.studentAccessPolicySaving = false;
-    renderStudentRegistry();
+    qsa('[data-student-access-policy-form] button[type="submit"]').forEach((button) => {
+      button.disabled = false;
+      button.textContent = "Сохранить";
+    });
   }
 }
 
@@ -440,23 +455,151 @@ function studentProfileFact(label, value, description = "") {
   `;
 }
 
-function studentProfileChoice(name, label, value, choices, description) {
+function studentProfileChoice(name, label, value, choices, {
+  description = "", emptyLabel = "Не указано", idPrefix = "student-profile",
+} = {}) {
   const options = [...new Set(choices.map((item) => String(item || "").trim()).filter(Boolean))]
     .sort((left, right) => left.localeCompare(right, "ru"));
   const manual = Boolean(value) && !options.includes(value);
-  return `<label><span>${escapeHtml(label)}</span>
-    <select data-student-profile-choice="${name}" aria-label="${escapeHtml(label)}: выбор">
-      <option value="" ${!value ? "selected" : ""}>Не указано</option>
+  const fieldId = `${idPrefix}-${name}`;
+  return `<div class="student-choice-field">
+    <label class="student-choice-label" for="${fieldId}-${manual ? "input" : "list"}">${escapeHtml(label)}</label>
+    <select id="${fieldId}-list" data-student-profile-choice="${name}" data-last-option="${escapeHtml(manual ? "" : value || "")}" ${manual ? "hidden" : ""}>
+      <option value="" ${!value ? "selected" : ""}>${escapeHtml(emptyLabel)}</option>
       ${options.map((item) => `<option value="${escapeHtml(item)}" ${item === value ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
       <option value="__manual__" ${manual ? "selected" : ""}>Указать вручную</option>
     </select>
-    <input name="${name}" maxlength="160" value="${escapeHtml(value || "")}" aria-label="${escapeHtml(label)}: вручную" ${manual ? "" : "hidden"} />
-    <small>${escapeHtml(description)}</small>
-  </label>`;
+    <div class="student-choice-manual" ${manual ? "" : "hidden"}>
+      <input id="${fieldId}-input" name="${name}" maxlength="160" value="${escapeHtml(value || "")}" placeholder="${escapeHtml(label)}" />
+      <button class="icon-button" type="button" data-student-choice-list title="Выбрать из списка" aria-label="Выбрать из списка"><i data-lucide="list"></i></button>
+    </div>
+    ${description ? `<small>${escapeHtml(description)}</small>` : ""}
+  </div>`;
+}
+
+function updateStudentProfileChoice(select) {
+  const field = select.closest(".student-choice-field");
+  const manual = select.value === "__manual__";
+  const input = field.querySelector("input");
+  field.querySelector("label").htmlFor = manual ? input.id : select.id;
+  field.querySelector(".student-choice-manual").hidden = !manual;
+  select.hidden = manual;
+  if (select.form?.id === "studentBulkEditForm") input.required = manual;
+  if (!manual) {
+    select.dataset.lastOption = select.value;
+    input.value = select.value;
+  }
+  (manual ? input : select).focus();
+}
+
+const STUDENT_BULK_FIELDS = [
+  ["teacher_name", "Преподаватель", "teacher"],
+  ["group_name", "Группа", "group"],
+  ["course_name", "Курс", "course"],
+  ["venue_name", "Площадка", "venue"],
+];
+const MAX_STUDENT_BULK_SELECTION = 5000;
+let studentRegistrySearchTimer;
+
+function openStudentBulkEditor() {
+  if (!canManageStudentRecords() || !state.studentRegistrySelection.size) return;
+  const dialog = qs("#studentBulkDialog");
+  const teachers = staffAssignments
+    .filter((item) => item.role === "teacher" && item.status === "active")
+    .map((item) => [item.lastName, item.firstName].filter(Boolean).join(" ") || item.displayName);
+  qs("#studentBulkCount").textContent = `Выбрано: ${state.studentRegistrySelection.size}`;
+  qs("#studentBulkError").hidden = true;
+  qs("#studentBulkFields").innerHTML = STUDENT_BULK_FIELDS.map(([field, label, key]) => {
+    const values = state.adminStudents.map((student) => student[key]);
+    if (key === "teacher") values.push(...teachers);
+    return studentProfileChoice(field, label, "", values, { emptyLabel: "Без изменений", idPrefix: "student-bulk" });
+  }).join("");
+  dialog.showModal();
+  refreshIcons();
+  qs("#studentBulkFields select")?.focus();
+}
+
+async function saveStudentBulkEdit(event) {
+  event.preventDefault();
+  if (state.studentBulkSaving || !canManageStudentRecords() || !apiContext.maxUserId) return;
+  const form = event.target;
+  const ids = [...state.studentRegistrySelection];
+  if (!ids.length || !form.reportValidity()) return;
+  const values = new FormData(form);
+  const changes = Object.fromEntries(STUDENT_BULK_FIELDS.map(([field]) =>
+    [field, String(values.get(field) || "").trim()],
+  ).filter(([, value]) => value));
+  const errorLabel = qs("#studentBulkError");
+  errorLabel.hidden = true;
+  const missingManualValue = STUDENT_BULK_FIELDS.some(([field]) =>
+    form.elements[field].required && !changes[field],
+  );
+  if (missingManualValue) {
+    errorLabel.textContent = "Введите значение для поля с ручным вводом";
+    errorLabel.hidden = false;
+    return;
+  }
+  if (!Object.keys(changes).length) {
+    errorLabel.textContent = "Выберите, что изменить";
+    errorLabel.hidden = false;
+    return;
+  }
+  const tenant = apiContext.tenantSlug;
+  const controls = [...form.elements];
+  state.studentBulkSaving = true;
+  controls.forEach((element) => { element.disabled = true; });
+  try {
+    const response = await apiFetch("/api/v1/miniapp/students/bulk-edit", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ max_user_id: Number(apiContext.maxUserId), tenant_slug: tenant,
+        student_ids: ids, changes }),
+    });
+    if (!response.ok) throw new Error(await parseApiError(response));
+    const result = await response.json();
+    qs("#studentBulkDialog").close();
+    if (tenant !== apiContext.tenantSlug) return;
+    state.studentRegistryBulkMode = false;
+    state.studentRegistrySelection.clear();
+    const refresh = await Promise.allSettled([loadSession(), loadAdminStudents(true)]);
+    renderAll();
+    for (const kind of ["actions", "audit"]) {
+      if (auditFeeds.has(kind)) void loadAuditFeed(kind, true);
+    }
+    ids.forEach((id) => {
+      auditFeeds.get(`student:${id}`)?.abort?.abort();
+      auditFeeds.delete(`student:${id}`);
+    });
+    showNotice(result.updated ? `Обновлено: ${result.updated}${result.unchanged ? ` · Без изменений: ${result.unchanged}` : ""}` : "Изменений нет");
+    if (refresh.some((item) => item.status === "rejected") || state.adminStudentsError) {
+      showNotice(`Сохранено (${result.updated}). Обновите список учеников.`, "danger");
+    }
+    qs("[data-student-bulk-toggle]")?.focus({ preventScroll: true });
+  } catch (error) {
+    errorLabel.textContent = error.message || "Не удалось изменить данные учеников";
+    errorLabel.hidden = false;
+  } finally {
+    state.studentBulkSaving = false;
+    controls.forEach((element) => { element.disabled = false; });
+  }
+}
+
+function selectRegistryStudentsByFilter() {
+  const ids = new Set([
+    ...state.studentRegistrySelection,
+    ...filteredRegistryStudents(state.adminStudents).map((student) => student.id),
+  ]);
+  if (ids.size > MAX_STUDENT_BULK_SELECTION) {
+    showNotice("За раз можно изменить до 5000 учеников. Уточните фильтр.", "danger");
+    return;
+  }
+  state.studentRegistrySelection = ids;
+  renderStudentRegistry();
 }
 
 function studentProfileMarkup(student) {
   const canManage = canManageStudentRecords();
+  const canViewDetails = canManage || hasTeacherCapabilities();
   const groups = state.adminStudents.map((item) => item.group);
   const teachers = [
     ...state.adminStudents.map((item) => item.teacher),
@@ -464,14 +607,19 @@ function studentProfileMarkup(student) {
       .map((item) => [item.lastName, item.firstName].filter(Boolean).join(" ") || item.displayName),
   ];
   const tabs = [["overview", "Обзор", "user-round"], ["data", "Данные", "pencil"], ["access", "Связи", "link"], ["finance", "Астрокоины", "wallet"], ["history", "История", "history"]]
-    .filter(([key]) => canManage || ["overview", "finance"].includes(key));
+    .filter(([key]) => canViewDetails || ["overview", "finance"].includes(key));
   const activeTab = tabs.some(([key]) => key === state.studentProfileTab)
     ? state.studentProfileTab : "overview";
   const panel = (name) => `data-profile-panel="${name}" ${activeTab === name ? "" : "hidden"}`;
   const status = studentRegistryStatus(student.status);
+  const birthDate = student.birthDate
+    ? new Date(`${student.birthDate.slice(0, 10)}T12:00:00`).toLocaleDateString("ru-RU") : "Не указана";
   const history = [...student.history].sort(
     (left, right) => new Date(right.occurredAt) - new Date(left.occurredAt),
   );
+  const historyCountLabel = { one: "событие", few: "события", many: "событий" }[
+    new Intl.PluralRules("ru").select(history.length)
+  ];
   const parentMax = student.parentMaxUserIds.length
     ? student.parentMaxUserIds.map((id) => `MAX ID ${id}`).join(", ")
     : "Родитель ещё не вошёл";
@@ -484,8 +632,8 @@ function studentProfileMarkup(student) {
   return `
     <div class="student-profile-page">
       <div class="student-profile-topbar">
-        <button class="secondary-action" type="button" data-close-student-profile>
-          <i data-lucide="arrow-left"></i><span>К списку учеников</span>
+        <button class="secondary-action student-profile-back" type="button" data-close-student-profile>
+          <i data-lucide="arrow-left"></i><span>${state.studentProfileOrigin ? "Назад" : "К списку учеников"}</span>
         </button>
       </div>
       <header class="student-profile-header">
@@ -508,10 +656,10 @@ function studentProfileMarkup(student) {
           ${studentProfileFact("Курс", student.course)}
           ${studentProfileFact("Преподаватель", (student.linkedTeachers || []).join(", ") || student.teacher)}
           ${studentProfileFact("Помещение", student.venue)}
-          ${studentProfileFact("Дата рождения", student.birthDate ? new Date(`${student.birthDate.slice(0, 10)}T12:00:00`).toLocaleDateString("ru-RU") : "Не указана")}
+          ${studentProfileFact("Дата рождения", birthDate)}
           ${studentProfileFact("Родитель", student.parentNames.join(", ") || "Не указан")}
         </div>
-        ${canManage ? `<div class="student-profile-connections">
+        ${canViewDetails ? `<div class="student-profile-connections">
           <button type="button" data-profile-tab="access" class="${student.parentMaxUserIds.length ? "is-connected" : "is-pending"}"><i data-lucide="users"></i><span><small>Родитель</small><strong>${student.parentMaxUserIds.length ? "Подключён" : "Ожидается вход"}</strong></span><i data-lucide="chevron-right"></i></button>
           <button type="button" data-profile-tab="access" class="${student.studentMaxUserIds.length ? "is-connected" : "is-pending"}"><i data-lucide="user-round"></i><span><small>Ученик</small><strong>${student.studentMaxUserIds.length ? "Подключён" : "Ожидается вход"}</strong></span><i data-lucide="chevron-right"></i></button>
         </div>` : ""}
@@ -536,10 +684,10 @@ function studentProfileMarkup(student) {
           </div>
           <div class="student-profile-fields">
             <label><span>ID ученика в LMS</span><input name="lms_student_id" maxlength="120" value="${escapeHtml(student.lmsId)}" /><small>Уникальный идентификатор для повторного импорта.</small></label>
-            ${studentProfileChoice("group_name", "Группа", student.group, groups, "Название должно совпадать с LMS.")}
+            ${studentProfileChoice("group_name", "Группа", student.group, groups, { description: "Название должно совпадать с LMS." })}
             <label><span>Курс</span><input name="course_name" maxlength="160" value="${escapeHtml(student.course)}" /><small>Учебная программа или направление.</small></label>
             <label><span>Помещение</span><input name="venue_name" maxlength="160" value="${escapeHtml(student.venue)}" /><small>Определяет область видимости директора и куратора.</small></label>
-            <div class="student-profile-field-wide">${studentProfileChoice("teacher_name", "Преподаватель в LMS", student.teacher, teachers, "По этому ФИО система автоматически связывает преподавателя с группой.")}</div>
+            <div class="student-profile-field-wide">${studentProfileChoice("teacher_name", "Преподаватель в LMS", student.teacher, teachers, { description: "По этому ФИО система автоматически связывает преподавателя с группой." })}</div>
           </div>
           <div class="student-profile-facts">
             ${studentProfileFact("Преподаватели, связанные через MAX", (student.linkedTeachers || []).join(", ") || "Не привязаны", "Связь формируется по ФИО преподавателя и данным группы.")}
@@ -562,19 +710,28 @@ function studentProfileMarkup(student) {
             <i data-lucide="save"></i><span>${state.studentMutationSaving === student.id ? "Сохраняем" : "Сохранить данные"}</span>
           </button>
         </div>
-      </form>
-
-      <section class="student-profile-section" ${panel("access")}>
-        <div class="student-profile-section-heading"><div><h4>Связи и доступ</h4><p>Контакт из CRM используется в ссылке родителя. MAX ID появляется только после входа соответствующего пользователя в бота.</p></div></div>
+      </form>` : canViewDetails ? `
+      <section class="student-profile-section" ${panel("data")}>
+        <div class="student-profile-section-heading"><h4>Данные ученика</h4></div>
+        <div class="student-profile-facts">
+          ${studentProfileFact("Фамилия", student.lastName)}
+          ${studentProfileFact("Имя", student.firstName)}
+          ${studentProfileFact("Дата рождения", birthDate)}
+          ${studentProfileFact("Состояние", status.label)}
+          ${studentProfileFact("LMS ID", student.lmsId)}
+        </div>
+      </section>` : ""}
+      ${canViewDetails ? `<section class="student-profile-section" ${panel("access")}>
+        <div class="student-profile-section-heading"><h4>Связи и доступ</h4></div>
         <div class="student-profile-facts">
           ${studentProfileFact("Родитель", student.parentNames.join(", ") || "Не указан")}
-          ${studentProfileFact("ID родителя из CRM", student.parentContactIds.join(", ") || "Не указан", "Именно этот ID должен быть в ссылке приглашения.")}
+          ${canManage ? studentProfileFact("ID родителя из CRM", student.parentContactIds.join(", ")) : ""}
           ${studentProfileFact("Вход родителя", parentMax)}
           ${studentProfileFact("Вход ученика", studentMax)}
         </div>
-      </section>
+      </section>` : ""}
 
-      <section class="student-profile-section" ${panel("finance")}>
+      ${canManage ? `<section class="student-profile-section" ${panel("finance")}>
         <div class="student-profile-section-heading"><div><h4>Астрокоины</h4><p>Укажите итоговый личный баланс. Разница будет записана отдельной операцией с ответственным сотрудником.</p></div></div>
         <form class="student-balance-form" data-student-balance-form="${escapeHtml(student.id)}">
           <label><span>Итоговый баланс, AC</span><input name="balance" type="number" min="0" max="10000000" inputmode="numeric" value="${student.balance}" required /></label>
@@ -604,10 +761,10 @@ function studentProfileMarkup(student) {
         </div>
       </section>
 
-      <section class="student-profile-section" ${panel("history")}><div id="studentActionTimeline">${auditPanel(`student:${student.id}`, true)}</div></section>
+      <section class="student-profile-section" ${panel("history")}><div id="studentActionTimeline">${auditPanel(`student:${student.id}`, true)}</div></section>` : ""}
 
-      <section class="student-profile-section student-history" ${panel("history")}>
-        <div class="student-history-head"><div><h4>История карточки</h4><span>Импорт и ручные изменения данных.</span></div><span>${history.length} ${history.length === 1 ? "событие" : "событий"}</span></div>
+      ${canViewDetails ? `<section class="student-profile-section student-history" ${panel("history")}>
+        <div class="student-history-head"><h4>История карточки</h4><span>${history.length} ${historyCountLabel}</span></div>
         <div class="student-history-list">
           ${history.length ? history.map((event) => {
             const copy = studentHistoryCopy(event);
@@ -619,7 +776,34 @@ function studentProfileMarkup(student) {
   `;
 }
 
+function registryStudentTeachers(student) {
+  const names = student.linkedTeachers?.length ? student.linkedTeachers : [student.teacher];
+  return names.map((name) => String(name || "").trim()).filter(Boolean);
+}
+
+function filteredRegistryStudents(students) {
+  const query = state.studentRegistrySearch.trim().toLowerCase();
+  const teacher = state.studentRegistryTeacherFilter;
+  return students.filter((student) => {
+    const matchesTeacher = !teacher ||
+      registryStudentTeachers(student).some((name) => name.toLocaleLowerCase("ru") === teacher);
+    const matchesGroup = state.studentRegistryGroupFilter === "all" ||
+      student.group === state.studentRegistryGroupFilter;
+    const searchText = [
+      student.name, student.lmsId, student.group, student.course, student.venue,
+      student.teacher, ...(student.linkedTeachers || []),
+    ].join(" ").toLowerCase();
+    return matchesTeacher && matchesGroup && (!query || searchText.includes(query));
+  }).sort((left, right) => {
+    const statusOrder = { active: 0, departed: 1, archived: 2 };
+    const statusCompare = (statusOrder[left.status] ?? 3) - (statusOrder[right.status] ?? 3);
+    const groupCompare = (left.group || "").localeCompare(right.group || "", "ru");
+    return statusCompare || groupCompare || left.name.localeCompare(right.name, "ru");
+  });
+}
+
 function renderStudentRegistry() {
+  window.clearTimeout(studentRegistrySearchTimer);
   const panel = qs("#staffStudentHistory");
   if (!panel) return;
 
@@ -659,96 +843,59 @@ function renderStudentRegistry() {
       return;
     }
   }
-  const statusCounts = allStudents.reduce(
-    (counts, student) => {
-      counts.all += 1;
-      counts[student.status] = (counts[student.status] || 0) + 1;
-      return counts;
-    },
-    { all: 0, active: 0, departed: 0, archived: 0 },
-  );
   const groups = [...new Set(allStudents.map((student) => student.group).filter(Boolean))]
     .sort((left, right) => left.localeCompare(right, "ru"));
-  const query = state.studentRegistrySearch.trim().toLowerCase();
-  const filteredStudents = allStudents
-    .filter((student) => {
-      const matchesStatus =
-        state.studentRegistryStatusFilter === "all" ||
-        student.status === state.studentRegistryStatusFilter;
-      const matchesGroup =
-        state.studentRegistryGroupFilter === "all" ||
-        student.group === state.studentRegistryGroupFilter;
-      const searchText = [
-        student.name,
-        student.lmsId,
-        student.group,
-        student.course,
-        student.venue,
-        student.teacher,
-        ...(student.linkedTeachers || []),
-      ].join(" ").toLowerCase();
-      return matchesStatus && matchesGroup && (!query || searchText.includes(query));
-    })
-    .sort((left, right) => {
-      const statusOrder = { active: 0, departed: 1, archived: 2 };
-      const statusCompare = (statusOrder[left.status] ?? 3) - (statusOrder[right.status] ?? 3);
-      if (statusCompare !== 0) return statusCompare;
-      const groupCompare = (left.group || "").localeCompare(right.group || "", "ru");
-      return groupCompare || left.name.localeCompare(right.name, "ru");
-    });
+  const teachers = new Map(allStudents.flatMap(registryStudentTeachers)
+    .map((name) => [name.toLocaleLowerCase("ru"), name]));
+  if (!teachers.has(state.studentRegistryTeacherFilter)) state.studentRegistryTeacherFilter = "";
+  const filteredStudents = filteredRegistryStudents(allStudents);
   const visibleStudents = filteredStudents.slice(
     0,
     Math.max(STUDENT_REGISTRY_PAGE_SIZE, state.studentRegistryVisibleCount),
   );
   const remainingStudents = Math.max(0, filteredStudents.length - visibleStudents.length);
-  const statusFilters = [
-    ["all", "Все ученики", "users"],
-    ["active", "Обучаются", "user-check"],
-    ["departed", "Выбыли", "user-minus"],
-    ["archived", "В архиве", "archive"],
-  ];
   const staffRole = primaryStaffRole();
   const canManage = canManageStudentRecords();
+  const selecting = canManage && state.studentRegistryBulkMode;
+  if (selecting) {
+    const availableIds = new Set(allStudents.map((student) => student.id));
+    state.studentRegistrySelection = new Set([...state.studentRegistrySelection].filter((id) => availableIds.has(id)));
+  }
+  const selection = state.studentRegistrySelection;
+  const allMatchingSelected = filteredStudents.every((student) => selection.has(student.id));
   const registryTitle = staffRole === "teacher"
     ? "Мои ученики"
     : staffRole === "curator"
       ? "Ученики филиала"
-      : "Все ученики";
-  const registryDescription = canManage
-    ? "Состояние, баланс и полная история каждого ученика"
-    : "Карточки учеников, группы и история астрокоинов";
+      : "Ученики";
 
   panel.innerHTML = `
-    ${studentAccessPolicyEditor()}
-    <div class="admin-section-toolbar student-registry-heading">
-      <div>
-        <h3>${registryTitle}</h3>
-        <span>${registryDescription}</span>
-      </div>
+    <div class="admin-section-toolbar student-registry-heading ${canManage ? "can-manage" : ""}">
+      <h3>${registryTitle}</h3>
       <div class="student-registry-heading-actions">
         ${canManage ? `
+          <button class="secondary-action" type="button" data-student-bulk-toggle aria-pressed="${selecting}">
+            <i data-lucide="${selecting ? "x" : "list-checks"}"></i><span>${selecting ? "Отмена" : "Выбрать"}</span>
+          </button>
+        ` : ""}
+        ${canManage && !selecting ? `
           <button class="primary-action" type="button" data-toggle-student-create>
             <i data-lucide="user-plus"></i><span>Добавить</span>
           </button>
         ` : ""}
-        <button class="secondary-action" type="button" data-retry-student-registry>
+        <button class="secondary-action student-registry-refresh" type="button" data-retry-student-registry aria-label="Обновить список учеников" title="Обновить список учеников">
           <i data-lucide="refresh-cw"></i><span>Обновить</span>
         </button>
+        ${canEditStudentAccessPolicy() ? `
+          <button class="icon-button student-registry-settings" type="button" data-toggle-student-access-policy
+            aria-controls="studentAccessPolicyEditor" aria-expanded="${state.studentAccessPolicyOpen}"
+            aria-label="Доступ после выбытия" title="Доступ после выбытия"><i data-lucide="settings-2"></i></button>
+        ` : ""}
       </div>
     </div>
+    ${studentAccessPolicyEditor()}
     ${canManage ? studentCreateEditor() : ""}
-    <div class="student-registry-metrics" aria-label="Фильтр по состоянию">
-      ${statusFilters.map(([status, label, icon]) => `
-        <button
-          class="student-registry-metric ${state.studentRegistryStatusFilter === status ? "is-active" : ""}"
-          type="button"
-          data-student-registry-status="${status}"
-        >
-          <i data-lucide="${icon}"></i>
-          <span><strong>${statusCounts[status] || 0}</strong><small>${label}</small></span>
-        </button>
-      `).join("")}
-    </div>
+    <div class="student-registry-controls">
     <div class="admin-filter-toolbar student-registry-filters">
       <label class="search-field">
         <i data-lucide="search"></i>
@@ -759,39 +906,55 @@ function renderStudentRegistry() {
         <option value="all">Все группы</option>
         ${groups.map((group) => `<option value="${escapeHtml(group)}" ${state.studentRegistryGroupFilter === group ? "selected" : ""}>${escapeHtml(group)}</option>`).join("")}
       </select>
-      <span>Показано: ${visibleStudents.length} из ${filteredStudents.length}${filteredStudents.length !== allStudents.length ? ` · всего ${allStudents.length}` : ""}</span>
+      <select id="studentRegistryTeacherFilter" aria-label="Преподаватель">
+        <option value="">Все преподаватели</option>
+        ${[...teachers].sort(([, a], [, b]) => a.localeCompare(b, "ru")).map(([id, name]) =>
+          `<option value="${escapeHtml(id)}" ${id === state.studentRegistryTeacherFilter ? "selected" : ""}>${escapeHtml(name)}</option>`,
+        ).join("")}
+      </select>
+    </div>
+    ${selecting ? `<div class="student-bulk-toolbar">
+      <strong aria-live="polite">Выбрано: ${selection.size}</strong>
+      <div>
+        <button class="text-action" type="button" data-student-bulk-all ${allMatchingSelected ? "disabled" : ""}>Выбрать по фильтру (${filteredStudents.length})</button>
+        ${selection.size ? '<button class="text-action" type="button" data-student-bulk-clear>Снять выбор</button>' : ""}
+      </div>
+      <button class="primary-action" type="button" data-student-bulk-edit ${selection.size ? "" : "disabled"}>Изменить</button>
+    </div>` : ""}
     </div>
     <div class="student-registry-list">
       ${visibleStudents.length ? visibleStudents.map((student) => {
         const status = studentRegistryStatus(student.status);
-        const meta = [student.group, student.teacher, student.venue]
-          .filter(Boolean);
+        const meta = [student.group, ...registryStudentTeachers(student)].filter(Boolean);
+        const checked = selecting && selection.has(student.id);
         return `
-          <button class="student-registry-card" type="button" ${canViewStudentProfiles() ? `data-open-student-profile="${escapeHtml(student.id)}"` : "disabled"}>
+          <button class="student-registry-card ${selecting ? "is-selecting" : ""}" type="button"
+            ${selecting ? `data-student-bulk-id="${escapeHtml(student.id)}" aria-label="${escapeHtml(student.name)}" aria-pressed="${checked}"`
+              : canViewStudentProfiles() ? `data-open-student-profile="${escapeHtml(student.id)}"` : "disabled"}>
+              ${selecting ? '<span class="student-registry-checkbox" aria-hidden="true"><i data-lucide="check"></i></span>' : ""}
               <span class="student-registry-mark">${escapeHtml(student.name.trim().slice(0, 1).toUpperCase() || "У")}</span>
               <span class="student-registry-main">
                 <span class="student-registry-name-row">
                   <strong>${escapeHtml(student.name)}</strong>
-                  <span class="student-registry-status is-${status.tone}">${status.label}</span>
+                  ${student.status === "active"
+                    ? `<span class="student-registry-balance">${student.balance} AC</span>`
+                    : `<span class="student-registry-status is-${status.tone}">${status.label}</span>`}
                 </span>
-                <span class="student-registry-meta">${meta.map((item) => `<span>${escapeHtml(item)}</span>`).join("") || "Данные группы не указаны"}</span>
+                ${meta.length ? `<span class="student-registry-meta">${meta.map((item) => `<span>${escapeHtml(item)}</span>`).join("")}</span>` : ""}
               </span>
-              <span class="student-registry-balance">${student.balance} AC</span>
-              <span class="student-registry-chevron"><i data-lucide="chevron-right"></i></span>
           </button>
         `;
       }).join("") : `
         <div class="empty-state student-registry-empty">
           <i data-lucide="users"></i>
           <strong>Ученики не найдены</strong>
-          <span>Измените поиск или фильтр.</span>
           <button class="secondary-action" type="button" data-reset-student-registry>Сбросить фильтры</button>
         </div>
       `}
     </div>
     ${remainingStudents ? `
       <div class="student-registry-pagination">
-        <span>Осталось ${remainingStudents}</span>
+        <span>${visibleStudents.length} из ${filteredStudents.length}</span>
         <button class="secondary-action" type="button" data-show-more-students>
           <i data-lucide="chevrons-down"></i>
           <span>Показать ещё ${Math.min(STUDENT_REGISTRY_PAGE_SIZE, remainingStudents)}</span>
@@ -802,24 +965,146 @@ function renderStudentRegistry() {
   refreshIcons();
 }
 
-async function openAdminStudentProfile(studentId) {
+async function openAdminStudentProfile(studentId, { tenant = "", trigger = null, push = true, fromHistory = false } = {}) {
   if (!canViewStudentProfiles()) return;
   const normalizedId = String(studentId || "");
-  if (!normalizedId) return;
-  if (!state.adminStudentsLoaded) await loadAdminStudents();
-  if (!state.adminStudents.some((student) => student.id === normalizedId)) {
-    showNotice("Ученик не найден в выбранном городе", "danger");
+  if (!normalizedId || state.studentProfileOpening || state.studentProfileReturning) return;
+  if (state.view === "wallet" && state.studentProfileId === normalizedId &&
+      (!tenant || tenant === apiContext.tenantSlug)) return;
+  state.studentProfileOpening = true;
+  const orderDialog = qs("#orderDialog");
+  const sourceFeed = trigger?.closest("[data-audit-panel]")?.dataset.auditPanel;
+  const feed = sourceFeed ? auditFeed(sourceFeed) : null;
+  const origin = {
+    view: state.view,
+    tenant: apiContext.tenantSlug,
+    adminTab: state.adminTab,
+    profileId: state.view === "wallet" ? state.studentProfileId : "",
+    profileTab: state.studentProfileTab,
+    previous: state.view === "wallet" ? state.studentProfileOrigin : null,
+    usesBrowserHistory: push || fromHistory,
+    scroll: window.scrollY,
+    orderId: orderDialog.hidden ? "" : orderDialog.dataset.orderId,
+    orderScroll: qs("#orderDialogContent").scrollTop,
+    registrySearch: state.studentRegistrySearch,
+    registryGroup: state.studentRegistryGroupFilter,
+    registryTeacher: state.studentRegistryTeacherFilter,
+    registryCount: state.studentRegistryVisibleCount,
+    storeFiltersOpen: state.storeFiltersOpen,
+    trigger,
+    auditEntryId: trigger?.closest("[data-audit-entry]")?.dataset.auditEntry,
+    auditGroupId: trigger?.closest("[data-audit-group]")?.dataset.auditGroup,
+    audit: feed ? {
+      kind: sourceFeed, filters: { ...feed.filters }, filtersOpen: feed.filtersOpen,
+      count: feed.rows.length, groupMinutes: feed.groupMinutes, openGroups: [...feed.openGroups],
+    } : null,
+  };
+  try {
+    if (tenant && tenant !== apiContext.tenantSlug) {
+      await switchTenant(tenant);
+      if (apiContext.tenantSlug !== tenant) {
+        showNotice("Ученик недоступен в выбранном городе", "danger");
+        return;
+      }
+    }
+    if (!state.adminStudentsLoaded) await loadAdminStudents();
+    if (!state.adminStudents.some((student) => student.id === normalizedId)) {
+      if (origin.tenant && origin.tenant !== apiContext.tenantSlug) await switchTenant(origin.tenant);
+      showNotice("Ученик не найден в выбранном городе", "danger");
+      return;
+    }
+    state.studentProfileOrigin = origin;
+    state.studentProfileTab = canManageStudentRecords() || hasTeacherCapabilities() ? "overview" : "finance";
+    state.studentProfileId = normalizedId;
+    closeOrderDialog();
+    if (state.view !== "wallet") setView("wallet", { push });
+    else {
+      writeViewHistory("wallet", { push });
+      renderStudentRegistry();
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+    qs("[data-close-student-profile]")?.focus({ preventScroll: true });
+    await Promise.all([
+      loadStudentLedger(normalizedId),
+      typeof loadStudentBank === "function" ? loadStudentBank(normalizedId) : Promise.resolve(),
+    ]);
+  } finally {
+    state.studentProfileOpening = false;
+  }
+}
+
+async function returnFromStudentProfile() {
+  if (state.studentProfileReturning) return;
+  const origin = state.studentProfileOrigin;
+  if (!origin) {
+    state.studentProfileId = "";
+    renderStudentRegistry();
     return;
   }
-  state.studentProfileTab = canManageStudentRecords() ? "overview" : "finance";
-  state.studentProfileId = normalizedId;
-  if (typeof closeOrderDialog === "function") closeOrderDialog();
-  if (state.view !== "wallet") setView("wallet");
-  else renderStudentRegistry();
-  await Promise.all([
-    loadStudentLedger(normalizedId),
-    typeof loadStudentBank === "function" ? loadStudentBank(normalizedId) : Promise.resolve(),
-  ]);
+  const switching = Boolean(origin.tenant && origin.tenant !== apiContext.tenantSlug);
+  if (switching) {
+    const profileId = state.studentProfileId;
+    state.studentProfileReturning = true;
+    try { await switchTenant(origin.tenant); }
+    finally { state.studentProfileReturning = false; }
+    if (apiContext.tenantSlug !== origin.tenant) {
+      state.studentProfileId = profileId;
+      state.studentProfileOrigin = origin;
+      return;
+    }
+  }
+  state.studentProfileOrigin = origin.previous;
+  state.studentProfileId = origin.profileId;
+  state.studentProfileTab = origin.profileTab;
+  state.studentRegistrySearch = origin.registrySearch;
+  state.studentRegistryGroupFilter = origin.registryGroup;
+  state.studentRegistryTeacherFilter = origin.registryTeacher;
+  state.studentRegistryVisibleCount = origin.registryCount;
+  state.adminTab = origin.adminTab;
+  state.storeFiltersOpen = origin.storeFiltersOpen;
+  if (origin.view === "wallet" && state.view === "wallet") {
+    writeViewHistory("wallet");
+    renderStudentRegistry();
+  } else setView(origin.view);
+  if (origin.view === "admin") renderAdminPanel();
+  if (origin.view === "store") renderProducts();
+  if (switching && origin.audit && state.view === origin.view) {
+    const saved = origin.audit;
+    const feed = auditFeed(saved.kind);
+    Object.assign(feed, { filters: saved.filters, filtersOpen: saved.filtersOpen, groupMinutes: saved.groupMinutes });
+    await loadAuditFeed(saved.kind, true);
+    while (feed.more && !feed.error && feed.rows.length < saved.count) {
+      const count = feed.rows.length;
+      await loadAuditFeed(saved.kind);
+      if (feed.rows.length <= count) break;
+    }
+    feed.openGroups = new Set(saved.openGroups);
+    renderAuditCurrent(saved.kind);
+  }
+  if (state.view !== origin.view) return;
+  if (origin.orderId) {
+    await openOrderDetails(origin.orderId);
+    qs("#orderDialogContent").scrollTop = origin.orderScroll;
+  }
+  requestAnimationFrame(() => {
+    if (state.view !== origin.view) return;
+    window.scrollTo({ top: origin.scroll, behavior: "instant" });
+    const original = origin.trigger;
+    if (!original) return;
+    const selector = original.dataset.auditStudent
+      ? `[data-audit-student="${CSS.escape(original.dataset.auditStudent)}"]`
+      : original.dataset.openStudentProfile
+        ? `[data-open-student-profile="${CSS.escape(original.dataset.openStudentProfile)}"]`
+        : "";
+    const panel = origin.orderId ? qs("#orderDialog") : qs(".view.is-active");
+    const source = origin.auditEntryId
+      ? panel?.querySelector(`[data-audit-entry="${CSS.escape(origin.auditEntryId)}"]`)
+      : origin.auditGroupId
+        ? panel?.querySelector(`[data-audit-group="${CSS.escape(origin.auditGroupId)}"] > summary`)
+        : panel;
+    (original.isConnected ? original : selector ? source?.querySelector(selector) : null)
+      ?.focus({ preventScroll: true });
+  });
 }
 
 function adminHistoryStatus(status) {
@@ -949,21 +1234,91 @@ if (apiContext.demoMode && !state.adminHistory.length) {
   state.adminHistoryLoaded = true;
 }
 
+function crmPreviewMarkup(preview) {
+  const rows = preview.preview_rows || [];
+  if (!rows.length) return "";
+  const statuses = {
+    all: "Все", new: "Новые", updated: "Изменятся", unchanged: "Без изменений", error: "Ошибки",
+  };
+  const fieldLabels = {
+    status: "Статус", status_name: "Статус", city: "Город", group_name: "Группа",
+    teacher_name: "Преподаватель", venue_name: "Площадка",
+    course_name: "Курс", first_name: "Имя", last_name: "Фамилия", birth_date: "Дата рождения",
+    deal_id: "Сделка CRM", crm_deal_id: "Сделка CRM", uuid: "UUID CRM", crm_uuid: "UUID CRM",
+    lms_student_id: "LMS ID", contacts: "Связанные контакты", contact_ids: "ID контактов", contact_names: "Имена контактов",
+  };
+  const cities = new Map();
+  for (const row of rows) {
+    const city = row.city_name || "";
+    cities.set(city, (cities.get(city) || 0) + 1);
+  }
+  const cityRows = state.crmPreviewCity === null ? rows : rows.filter((row) => (row.city_name || "") === state.crmPreviewCity);
+  const filtered = !preview.dry_run || state.crmPreviewFilter === "all" ? cityRows
+    : cityRows.filter((row) => row.result === state.crmPreviewFilter);
+  const value = (field, input) => field === "status" && input
+    ? studentRegistryStatus(input).label : input || "—";
+  const renderRow = (row) => {
+    const result = escapeHtml(row.result);
+    if (preview.dry_run && row.result === "error") {
+      return `<article class="crm-preview-row" data-result="${result}">
+        ${row.errors?.length ? `<ul class="crm-cell-errors" aria-label="Ячейки и типы ошибок">${row.errors.map((error) =>
+          `<li>${error.cell ? `<code>${escapeHtml(error.cell)}</code>` : ""}<span>${escapeHtml(error.message)}</span></li>`,
+        ).join("")}</ul>` : `<p class="crm-preview-error">${escapeHtml(row.error || "Строка не прошла проверку")}</p>`}
+      </article>`;
+    }
+    const name = escapeHtml(row.student_name || "Без имени");
+    if (preview.dry_run && row.result === "updated" && row.changes?.length) {
+      return `<article class="crm-preview-row crm-preview-change-row" data-result="${result}">
+        <strong>${name}</strong>
+        <dl>${row.changes.map((change) => `<div>
+          <dt>${escapeHtml(fieldLabels[change.field] || change.field)}</dt>
+          <dd><span>${escapeHtml(value(change.field, change.before))}</span><b aria-label="изменится на">→</b><strong>${escapeHtml(value(change.field, change.after))}</strong></dd>
+        </div>`).join("")}</dl>
+      </article>`;
+    }
+    return `<article class="crm-preview-row" data-result="${result}">
+      <div class="crm-preview-row-title"><strong>${name}</strong>
+        ${preview.dry_run ? `<span>${escapeHtml(statuses[row.result] || "")}</span>` : ""}</div>
+      <dl class="crm-preview-row-facts">
+        ${[["Город", row.city_name], ["Группа", row.group_name], ["Преподаватель", row.teacher_name], ["Строка", row.row_number]].map(([label, fact]) =>
+          `<div><dt>${label}</dt><dd>${escapeHtml(fact || "—")}</dd></div>`).join("")}
+      </dl>
+    </article>`;
+  };
+  return `<section class="crm-preview-review" aria-label="Строки импорта">
+    ${cities.size > 1 ? `<div class="crm-preview-filters crm-preview-cities" role="group" aria-label="Город">
+      ${[...cities.entries()].sort(([a], [b]) => a.localeCompare(b, "ru")).map(([city, count]) => `<button class="secondary-action" type="button"
+        data-crm-preview-city="${escapeHtml(city)}" aria-pressed="${state.crmPreviewCity === city}">
+        ${escapeHtml(city || "Город не указан")} <strong>${count}</strong></button>`).join("")}
+    </div>` : ""}
+    ${preview.dry_run ? `<div class="crm-preview-filters" role="group" aria-label="Результат строки">
+      ${Object.entries(statuses).map(([key, label]) => `<button class="secondary-action" type="button"
+        data-crm-preview-filter="${key}" aria-pressed="${state.crmPreviewFilter === key}">
+        ${label} <strong>${key === "all" ? cityRows.length : cityRows.filter((row) => row.result === key).length}</strong></button>`).join("")}
+    </div>` : ""}
+    <div class="crm-preview-rows">
+      ${filtered.slice(0, state.crmPreviewLimit).map(renderRow).join("") || '<div class="empty-state compact-empty">Строк с таким результатом нет</div>'}
+    </div>
+    ${filtered.length > state.crmPreviewLimit ? '<button class="secondary-action" type="button" data-crm-preview-more>Показать ещё строки</button>' : ""}
+  </section>`;
+}
+
 function renderAdminPanel() {
-  if (["inventory", "students"].includes(state.adminTab)) state.adminTab = "summary";
+  if (["summary", "inventory", "students"].includes(state.adminTab)) state.adminTab = "settings";
   const adminTitles = {
-    summary: "Операционная сводка",
+    settings: "Настройки города",
     products: "Товары и остатки",
     warehouses: "Склады",
     crm: "Импорт учеников и групп",
     contacts: "Связи доступа",
     staff: "Сотрудники",
-    history: "История изменений",
+    history: "История",
     audit: "Аудит действий",
   };
   qs("#adminViewTitle").textContent = adminTitles[state.adminTab] || "Операции";
   const adminRoleEyebrow = qs("#adminRoleEyebrow");
   if (adminRoleEyebrow) {
+    adminRoleEyebrow.hidden = ["history", "settings"].includes(state.adminTab);
     adminRoleEyebrow.textContent =
       primaryStaffRole() === "partner_director" ? "Директор" : "Админ";
   }
@@ -977,172 +1332,8 @@ function renderAdminPanel() {
     return;
   }
 
-  if (state.adminTab === "summary") {
-    const summary = state.opsSummary || buildLocalOpsSummary();
-    const statuses = summary.order_statuses || [];
-    const openOrders = summary.recent_open_orders || [];
-    const lowStock = summary.low_stock || [];
-    const warehouseCount = Number(summary.warehouses || 0);
-    const activeProductCount = Number(summary.active_products || 0);
-    const totalStockQuantity = Number(summary.total_stock_quantity || 0);
-    const statusOrderCount = statuses.reduce(
-      (total, item) => total + Number(item.count || 0),
-      0,
-    );
-    const hasOperationalRows = Boolean(statuses.length || openOrders.length || lowStock.length);
-    const needsInitialSetup = warehouseCount === 0 || activeProductCount === 0;
-    const setupTarget = activeProductCount === 0 ? "products" : "warehouses";
-    const setupAction = activeProductCount === 0 ? "Добавить товары" : "Настроить склад";
-    qs("#adminPanel").innerHTML = `
-      <div class="ops-quick-actions">
-        <strong>Быстрые действия</strong>
-        <div class="ops-quick-action-list">
-          <button class="primary-action" type="button" data-ops-jump="orders">
-            <i data-lucide="package-check"></i>
-            <span>Заказы к выдаче</span>
-          </button>
-          <button class="secondary-action" type="button" data-ops-jump="products">
-            <i data-lucide="boxes"></i>
-            <span>Товары и остатки</span>
-          </button>
-        </div>
-      </div>
-      <div class="ops-summary-grid">
-        <button class="ops-metric ops-metric-orders" type="button" data-ops-jump="orders">
-          <span class="ops-metric-icon"><i data-lucide="shopping-bag"></i></span>
-          <span class="ops-metric-copy">
-            <strong class="ops-metric-value">${Number(summary.open_orders || 0)}</strong>
-            <small>Заказы в работе</small>
-          </span>
-        </button>
-        <button class="ops-metric ops-metric-issue" type="button" data-ops-jump="orders">
-          <span class="ops-metric-icon"><i data-lucide="hand-platter"></i></span>
-          <span class="ops-metric-copy">
-            <strong class="ops-metric-value">${Number(summary.pending_issue_orders || 0)}</strong>
-            <small>Ожидают выдачи</small>
-          </span>
-        </button>
-        <button class="ops-metric ops-metric-products" type="button" data-ops-jump="products">
-          <span class="ops-metric-icon"><i data-lucide="package-open"></i></span>
-          <span class="ops-metric-copy">
-            <strong class="ops-metric-value">${activeProductCount}</strong>
-            <small>Активные товары</small>
-          </span>
-        </button>
-        <button class="ops-metric ops-metric-reserved" type="button" data-ops-jump="products">
-          <span class="ops-metric-icon"><i data-lucide="archive"></i></span>
-          <span class="ops-metric-copy">
-            <strong class="ops-metric-value">${Number(summary.total_reserved_quantity || 0)}</strong>
-            <small>Товаров в резерве</small>
-          </span>
-        </button>
-      </div>
-      <div class="ops-summary-meta">
-        <span><i data-lucide="warehouse"></i>${warehouseCountLabel(warehouseCount)}</span>
-        <span><i data-lucide="package"></i>${totalStockQuantity} шт. на складах</span>
-      </div>
-      ${
-        hasOperationalRows
-          ? `
-            <div class="ops-summary-columns">
-              <section>
-                <div class="ops-column-head">
-                  <h3>Статусы заказов</h3>
-                  <span>${statusOrderCount}</span>
-                </div>
-                ${
-                  statuses.length
-                    ? statuses
-                        .map(
-                          (item) => `
-                            <button class="ops-row ops-row-action" type="button" data-order-status="${escapeHtml(item.status)}" data-view-jump="orders">
-                              <span>${escapeHtml(orderStatusLabel(item.status))}</span>
-                              <strong>${Number(item.count || 0)}</strong>
-                            </button>
-                          `,
-                        )
-                        .join("")
-                    : '<div class="empty-state">Заказов пока нет</div>'
-                }
-              </section>
-              <section>
-                <div class="ops-column-head">
-                  <h3>Ближайшие к выдаче</h3>
-                  <span>${openOrders.length}</span>
-                </div>
-                ${
-                  openOrders.length
-                    ? openOrders
-                        .slice(0, 6)
-                        .map(
-                          (order) => `
-                            <button
-                              class="ops-row ops-row-action"
-                              type="button"
-                              data-open-order="${escapeHtml(order.id || order.order_number || "")}"
-                            >
-                              <span>#${escapeHtml(order.order_number || order.id || "")} ${escapeHtml(
-                                order.student_name || "ученик",
-                              )}</span>
-                              <strong>${escapeHtml(orderStatusLabel(order.status))}</strong>
-                            </button>
-                          `,
-                        )
-                        .join("")
-                    : '<div class="empty-state">Открытых заказов нет</div>'
-                }
-              </section>
-              <section>
-                <div class="ops-column-head">
-                  <h3>Низкие остатки</h3>
-                  <span>${lowStock.length}</span>
-                </div>
-                ${
-                  lowStock.length
-                    ? lowStock
-                        .slice(0, 8)
-                        .map(
-                          (item) => `
-                            <button class="ops-row ops-row-action" type="button" data-ops-jump="products" data-edit-product="${escapeHtml(item.product_id || "")}">
-                              <span>${escapeHtml(
-                                item.product_name || item.sku || "товар",
-                              )} / ${escapeHtml(item.warehouse_name || "склад")}</span>
-                              <strong>${Number(item.available_quantity || 0)} шт.</strong>
-                            </button>
-                          `,
-                        )
-                        .join("")
-                    : '<div class="empty-state">Низких остатков нет</div>'
-                }
-              </section>
-            </div>
-          `
-          : `
-            <div class="ops-empty-overview">
-              <span class="ops-empty-icon">
-                <i data-lucide="${needsInitialSetup ? "package-plus" : "clipboard-check"}"></i>
-              </span>
-              <div>
-                <h3>${needsInitialSetup ? "Подготовьте каталог к работе" : "Нет задач, требующих внимания"}</h3>
-                <p>${
-                  needsInitialSetup
-                    ? "Добавьте товары и настройте склад. После первых заказов здесь появятся выдача, резервы и контроль остатков."
-                    : "Новые заказы и позиции с низким остатком появятся в этом разделе."
-                }</p>
-              </div>
-              ${
-                needsInitialSetup
-                  ? `<button class="secondary-action" type="button" data-ops-jump="${setupTarget}">
-                      <span>${setupAction}</span>
-                      <i data-lucide="arrow-right"></i>
-                    </button>`
-                  : ""
-              }
-            </div>
-          `
-      }
-    `;
-    refreshIcons();
+  if (state.adminTab === "settings") {
+    renderCitySettingsPanel();
     return;
   }
 
@@ -1519,94 +1710,32 @@ function renderAdminPanel() {
 
   if (state.adminTab === "crm") {
     const preview = state.crmImportPreview;
-    const cityDistribution = Array.isArray(preview?.city_distribution)
-      ? preview.city_distribution
-      : [];
     const busy = state.crmImporting ? "disabled" : "";
-    const importStep = preview ? 3 : state.crmImportFile ? 2 : 1;
     qs("#adminPanel").innerHTML = `
-      <div class="admin-section-toolbar">
-        <div>
-          <h3>Данные для импорта</h3>
-          <span>${escapeHtml(apiContext.tenantSlug || "Текущий филиал")}</span>
-        </div>
-        <a
-          class="secondary-action"
-          href="/miniapp/import-template.xlsx"
-          download="algo-max-students-import-template.xlsx"
-        ><i data-lucide="file-down"></i> Скачать шаблон</a>
-      </div>
-      <div class="import-stepper" aria-label="Этапы импорта">
-        <span class="${importStep >= 1 ? "is-complete" : ""}"><b>1</b> Файл</span>
-        <span class="${importStep >= 2 ? "is-complete" : ""}"><b>2</b> Проверка</span>
-        <span class="${importStep >= 3 ? "is-complete" : ""}"><b>3</b> Подтверждение</span>
-      </div>
-      <div class="import-panel crm-import-panel">
-        <div>
-          <h3>Ученики и группы</h3>
-        </div>
-        <label>
-          <span>Состав выгрузки</span>
+      <div class="crm-import-controls">
+        <label class="crm-import-status">
+          <span>Статус учеников</span>
           <select id="crmStudentStatus" ${busy}>
             <option value="active" ${state.crmStudentStatus === "active" ? "selected" : ""}>Активные ученики</option>
             <option value="departed" ${state.crmStudentStatus === "departed" ? "selected" : ""}>Выбывшие ученики</option>
           </select>
         </label>
-        <label class="file-picker">
-          <input id="crmImportFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
-          <span>${escapeHtml(state.crmImportFileName || "Выбрать XLSX")}</span>
+        <label class="file-picker crm-import-picker">
+          <input id="crmImportFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ${busy} />
+          <span>Выбрать XLSX</span>
         </label>
-        <button id="crmPreviewButton" class="secondary-action" type="button" ${busy}>
-          ${state.crmImporting ? "Обработка..." : "Проверить файл"}
-        </button>
+        <a class="secondary-action crm-import-template" href="/miniapp/import-template.xlsx" download="algo-max-students-import-template.xlsx"><i data-lucide="file-down"></i>Скачать шаблон</a>
       </div>
-      ${state.crmImportFile ? `<div class="import-mapping-note"><i data-lucide="table-properties"></i><div><strong>Поддерживаются листы «Шаблон» и «Сделки»</strong><span>Строки распределяются по колонке «Город», дополнительные колонки игнорируются.</span></div></div>` : ""}
-      ${
-        preview
-          ? `
+      ${state.crmImportFileName ? `<div class="crm-file-info"><strong>${escapeHtml(state.crmImportFileName)}</strong>
+        ${state.crmImporting ? `<span role="status">${preview ? "Импортируем…" : "Проверяем файл…"}</span>` : ""}</div>` : ""}
+      ${state.crmImportError ? `<p class="crm-preview-error crm-file-error" role="alert">${escapeHtml(state.crmImportError)}</p>` : ""}
+      ${preview ? `
             <div class="crm-import-result">
-              <div class="ops-summary-grid crm-summary-grid">
-                <article><span>${Number(preview.parsed_rows || 0)}</span><strong>Строк</strong></article>
-                <article><span>${Number(preview.distinct_groups || 0)}</span><strong>Групп</strong></article>
-                <article><span>${Number(preview.distinct_courses || 0)}</span><strong>Курсов</strong></article>
-                <article><span>${Number(preview.distinct_teachers || 0)}</span><strong>Преподавателей</strong></article>
-                <article><span>${Number(preview.rows_with_contacts || 0)}</span><strong>С Contact ID</strong></article>
-                <article><span>${Number(preview.distinct_cities || 0)}</span><strong>Городов</strong></article>
-              </div>
-              ${
-                cityDistribution.length
-                  ? `<div class="crm-city-distribution">
-                      <strong>Распределение по городам</strong>
-                      <div class="crm-city-distribution-list">
-                        ${cityDistribution
-                          .map(
-                            (item) => `<span class="crm-city-distribution-item">
-                              <b>${escapeHtml(item.city_name || item.tenant_slug)}</b>
-                              ${Number(item.rows || 0)} строк
-                            </span>`,
-                          )
-                          .join("")}
-                      </div>
-                    </div>`
-                  : ""
-              }
-              <div class="crm-import-actions">
-                <div>
-                  <strong>${escapeHtml(preview.filename || state.crmImportFileName)}</strong>
-                  <span>${
-                    preview.student_status === "departed"
-                      ? "Статус: выбывшие"
-                      : "Статус: активные"
-                  } · без имени: ${Number(preview.rows_without_student_name || 0)}</span>
-                </div>
-                <button id="crmImportButton" class="primary-action" type="button" ${busy}>
-                  ${state.crmImporting ? "Импорт..." : `Импортировать ${Number(preview.parsed_rows || 0)} строк`}
-                </button>
-              </div>
-            </div>
-          `
-          : ""
-      }
+              ${preview.dry_run ? "" : `<strong role="status">Импорт завершён. Новых ${Number(preview.created_students || 0)}, обновлено ${Number(preview.updated_students || 0)}.</strong>`}
+              ${crmPreviewMarkup(preview)}
+              ${preview.dry_run && preview.can_import !== false
+                ? `<div class="crm-import-actions"><button id="crmImportButton" class="primary-action" type="button" ${busy}>Импортировать</button></div>` : ""}
+            </div>` : ""}
     `;
     return;
   }
@@ -1799,7 +1928,9 @@ function renderAdminPanel() {
       ` : ""}
       <div class="admin-filter-toolbar access-connection-toolbar">
         <label class="search-field"><i data-lucide="search"></i><input id="adminEntitySearch" type="search" value="${escapeHtml(state.adminEntitySearch)}" placeholder="Ученик, группа или MAX ID" /><button class="search-clear" type="button" data-clear-admin-search ${state.adminEntitySearch ? "" : "hidden"}><i data-lucide="x"></i></button></label>
-        <div class="access-connection-filters" role="group" aria-label="Подключение к приложению">
+        <button type="button" class="secondary-action compact-list-filter-toggle" data-toggle-access-connection-filters
+          aria-controls="accessConnectionStatusFilters" aria-expanded="${state.accessConnectionFiltersOpen}">Фильтры${state.accessConnectionFilter !== "all" ? " · 1" : ""}</button>
+        <div id="accessConnectionStatusFilters" class="access-connection-filters ${state.accessConnectionFiltersOpen ? "is-open" : ""}" role="group" aria-label="Подключение к приложению">
           ${connectionFilters.map(([value, label]) => `<button type="button" data-access-connection-filter="${value}" aria-pressed="${state.accessConnectionFilter === value}">${label}</button>`).join("")}
         </div>
       </div>
@@ -1835,11 +1966,11 @@ function renderAdminPanel() {
     return matchesRole && matchesQuery;
   });
   const actorRole = primaryStaffRole();
-  const canManageStaffNotifications = ["superadmin", "partner_director"].includes(actorRole);
+  const canManageStaffNotifications = canManageStudentRecords();
   const invitableRoles = {
     superadmin: ["partner_director", "admin", "curator", "teacher"],
     partner_director: ["admin", "curator", "teacher"],
-    admin: ["curator", "teacher"],
+    admin: ["admin", "curator", "teacher"],
   }[actorRole] || [];
   const protectedStaffAccountIds = new Set(
     staffAssignments
@@ -1852,13 +1983,13 @@ function renderAdminPanel() {
   const canToggleStaffAssignment = (assignment) => {
     if (assignment.role === "superadmin") return false;
     if (actorRole === "superadmin") return true;
-    if (actorRole === "partner_director") {
+    if (["partner_director", "admin"].includes(actorRole)) {
       return (
         !protectedStaffAccountIds.has(assignment.accountId) &&
         ["admin", "curator", "teacher"].includes(assignment.role)
       );
     }
-    return actorRole === "admin" && ["curator", "teacher"].includes(assignment.role);
+    return false;
   };
   const rows =
     visibleStaffGroups.length === 0

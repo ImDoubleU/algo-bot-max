@@ -11,6 +11,7 @@ const apiContext = {
   demoRole: queryParam("demo_role") || "",
   feedbackPreview: localDemoHost && queryParam("demo") === "1" && queryParam("feedback_preview") === "1",
   productId: queryParam("product") || "",
+  orderLaunch: maxWebAppLaunch.orderLaunch,
 };
 if (queryParam("miniapp_token")) {
   const cleanUrl = new URL(window.location.href);
@@ -93,7 +94,8 @@ const state = {
   )
     ? queryParam("view")
     : "dashboard",
-  adminTab: "summary",
+  adminTab: "settings",
+  staffIntroLevel: 0,
   dashboardMode: "overview",
   studentGroupFilter: "all",
   orderStatusFilter: "all",
@@ -106,6 +108,8 @@ const state = {
   accrualGroup: "",
   accrualNameFilter: "",
   selectedAccrualStudents: new Set(),
+  recentAccrual: null,
+  accrualUndoPending: false,
   accrualRules: DEFAULT_ACCRUAL_RULES.map((rule) => ({ ...rule })),
   accrualRulesDraft: [],
   accrualRulesSaving: false,
@@ -164,13 +168,17 @@ const state = {
   crmImportFile: null,
   crmImportFileName: "",
   crmImportPreview: null,
+  crmImportError: "",
+  crmPreviewFilter: "all",
+  crmPreviewCity: null,
+  crmPreviewLimit: 40,
   crmStudentStatus: "active",
   accrualSaving: false,
   accrualRequestKey: "",
   accrualRequestSignature: "",
   orderSaving: false,
-  orderRequestKey: "",
-  orderRequestSignature: "",
+  orderSavingStudentId: "",
+  pendingCheckouts: new Map(),
   productSaving: false,
   productExporting: false,
   deletingProductId: "",
@@ -194,13 +202,12 @@ const state = {
   staffNotificationsLoading: false,
   staffNotificationsSaving: false,
   accessConnectionFilter: "all",
+  accessConnectionFiltersOpen: false,
   warehouseSaving: false,
   deletingWarehouseId: "",
   warehousePreferenceSaving: false,
   warehouseEditorOpen: false,
   editingWarehouseId: "",
-  opsSummary: null,
-  opsSummaryLoaded: false,
   accrualReport: null,
   accrualReportLoading: false,
   accrualReportPeriod: "month",
@@ -221,6 +228,7 @@ const state = {
   bankSummary: null,
   bankLoadedStudentId: "",
   bankLoading: false,
+  bankRequest: null,
   bankError: "",
   bankMutationSaving: false,
   bankRequestKeys: new Map(),
@@ -236,6 +244,9 @@ const state = {
   bankReportStatusFilter: "all",
   studentCreateOpen: false,
   studentProfileId: "",
+  studentProfileOrigin: null,
+  studentProfileOpening: false,
+  studentProfileReturning: false,
   studentProfileTab: "overview",
   studentMutationSaving: "",
   studentAccessPolicy: {
@@ -244,15 +255,19 @@ const state = {
     freezeUntil: "",
   },
   studentAccessPolicySaving: false,
+  studentAccessPolicyOpen: false,
   adminHistory: [],
   adminHistoryPeriod: 30,
   adminHistoryLoaded: false,
   adminHistoryLoading: false,
   adminHistoryError: "",
   studentRegistrySearch: "",
-  studentRegistryStatusFilter: "all",
+  studentRegistryTeacherFilter: "",
   studentRegistryGroupFilter: "all",
   studentRegistryVisibleCount: STUDENT_REGISTRY_PAGE_SIZE,
+  studentRegistryBulkMode: false,
+  studentRegistrySelection: new Set(),
+  studentBulkSaving: false,
   productStatusFilter: "all",
   productCategoryFilter: "all",
   productWarehouseFilter: "all",
@@ -845,7 +860,10 @@ function resolveMaxWebAppLaunch() {
     }
   }
   if (!/^[1-9]\d*$/.test(userId)) userId = "";
-  return { initData, userId };
+  const start = new URLSearchParams(initData).get("start_param") ||
+    window.WebApp?.initDataUnsafe?.start_param || queryParam("WebAppStartParam") || "";
+  const orderLaunch = /^(?:orders(?:_to_issue)?|order_[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.test(start) ? start.toLowerCase() : "";
+  return { initData, userId, orderLaunch };
 }
 
 function clearLegacyMiniappToken() {
@@ -1147,12 +1165,6 @@ function ensureProductWarehouse(product, warehouse) {
   return raw;
 }
 
-function warehouseCountLabel(count) {
-  if (count === 1) return "1 склад";
-  if (count >= 2 && count <= 4) return `${count} склада`;
-  return `${count} складов`;
-}
-
 function cartKey(productId) {
   return `${productId}::auto`;
 }
@@ -1178,6 +1190,26 @@ function cartStorageKey(studentId = state.activeStudentId) {
 
 function cartServerMarkerKey(studentId = state.activeStudentId) {
   return `${cartStorageKey(studentId)}:server`;
+}
+
+function checkoutRequestKey(storageKey) {
+  try {
+    return localStorage.getItem(storageKey) || state.pendingCheckouts.get(storageKey);
+  } catch {
+    return state.pendingCheckouts.get(storageKey);
+  }
+}
+
+function rememberCheckout(storageKey, requestKey) {
+  state.pendingCheckouts.set(storageKey, requestKey);
+  try { localStorage.setItem(storageKey, requestKey); } catch { /* use the in-memory key */ }
+}
+
+function clearCheckout(storageKey, requestKey) {
+  if (state.pendingCheckouts.get(storageKey) === requestKey) state.pendingCheckouts.delete(storageKey);
+  try {
+    if (localStorage.getItem(storageKey) === requestKey) localStorage.removeItem(storageKey);
+  } catch { /* the in-memory key is already cleared */ }
 }
 
 function canUseServerCart(studentId = state.activeStudentId) {
@@ -1306,22 +1338,27 @@ function restoreCart(studentId = state.activeStudentId) {
 async function loadServerCart(studentId = state.activeStudentId, { strict = false, readOnly = false } = {}) {
   const scope = String(studentId || "");
   if (!canUseServerCart(scope) || !state.catalogLoaded) return;
-  const syncKey = `${apiContext.tenantSlug || "default"}:${scope}`;
+  const tenantSlug = apiContext.tenantSlug;
+  const syncKey = `${tenantSlug || "default"}:${scope}`;
   const pendingSync = cartSyncChains.get(syncKey);
   if (pendingSync) await pendingSync.catch(() => undefined);
+  if (tenantSlug !== apiContext.tenantSlug) return;
 
   const versionBeforeLoad = state.cartVersions.get(scope) || 0;
   const localCart = state.carts.get(scope) || new Map();
+  const checkoutStorageKey = `${cartStorageKey(scope)}:checkout`;
+  const requestKey = checkoutRequestKey(checkoutStorageKey);
   try {
     const response = await apiFetch(
       apiUrl(`/api/v1/miniapp/students/${encodeURIComponent(scope)}/cart`, {
         max_user_id: apiContext.maxUserId,
         tenant_slug: apiContext.tenantSlug,
+        checkout_key: requestKey,
       }),
     );
     if (!response.ok) throw new Error(await parseApiError(response));
     const result = await response.json();
-    if ((state.cartVersions.get(scope) || 0) !== versionBeforeLoad) return;
+    if (tenantSlug !== apiContext.tenantSlug || (state.cartVersions.get(scope) || 0) !== versionBeforeLoad) return;
 
     let serverKnown = false;
     try {
@@ -1330,7 +1367,8 @@ async function loadServerCart(studentId = state.activeStudentId, { strict = fals
       console.warn("Не удалось проверить синхронизацию корзины", error);
     }
     const serverItems = Array.isArray(result.items) ? result.items : [];
-    if (serverItems.length === 0 && localCart.size > 0 && !serverKnown) {
+    const recoveredOrder = result.checkout_order_number;
+    if (serverItems.length === 0 && localCart.size > 0 && !serverKnown && !recoveredOrder) {
       if (!readOnly) await queueCartSync(scope);
       return;
     }
@@ -1346,7 +1384,11 @@ async function loadServerCart(studentId = state.activeStudentId, { strict = fals
     if (state.activeStudentId === scope) {
       renderProducts();
       renderCart();
+      if (recoveredOrder) {
+        showNotice(`Заказ №${recoveredOrder} оформлен`);
+      }
     }
+    if (recoveredOrder) clearCheckout(checkoutStorageKey, requestKey);
   } catch (error) {
     if (strict) throw error;
     console.warn("Не удалось загрузить корзину ученика", error);
@@ -1366,7 +1408,7 @@ function changeActiveStudent(studentId, { restore = true } = {}) {
     }
     return;
   }
-  if (previousStudentId) saveCart(previousStudentId);
+  if (previousStudentId) saveCart(previousStudentId, { sync: false, bumpVersion: false });
   state.activeStudentId = nextStudentId;
   if (restore && nextStudentId && (apiContext.demoMode || state.catalogLoaded)) {
     restoreCart(nextStudentId);
@@ -1905,69 +1947,6 @@ function canUseAdminCatalog() {
   return Boolean(apiContext.maxUserId && state.role === "admin");
 }
 
-function buildLocalOpsSummary() {
-  const orderStatuses = new Map();
-  orders.forEach((order) => {
-    const status = order.rawStatus || "created";
-    orderStatuses.set(status, (orderStatuses.get(status) || 0) + 1);
-  });
-
-  const lowStock = [];
-  let totalStock = 0;
-  let totalReserved = 0;
-  products.forEach((product) => {
-    productWarehouses(product).forEach((warehouse) => {
-      totalStock += warehouse.stock;
-      totalReserved += warehouse.reserved;
-      if ((product.status || "active") !== "archived" && warehouse.available <= 5) {
-        lowStock.push({
-          product_name: product.name,
-          sku: product.sku,
-          warehouse_name: warehouse.name,
-          stock_quantity: warehouse.stock,
-          reserved_quantity: warehouse.reserved,
-          available_quantity: warehouse.available,
-        });
-      }
-    });
-  });
-
-  return {
-    tenant_slug: apiContext.tenantSlug || "demo",
-    staff_role: state.role === "admin" ? "admin" : "teacher",
-    total_orders: orders.length,
-    open_orders: orders.filter((order) => isOpenOrderStatus(order.rawStatus)).length,
-    pending_issue_orders: orders.filter((order) =>
-      ["delivered_to_venue", "transferred_to_teacher"].includes(order.rawStatus),
-    ).length,
-    order_statuses: Array.from(orderStatuses.entries()).map(([status, count]) => ({
-      status,
-      count,
-    })),
-    recent_open_orders: orders
-      .filter((order) => isOpenOrderStatus(order.rawStatus))
-      .slice(0, 8)
-      .map((order) => ({
-        id: order.backendId || order.id,
-        order_number: order.id,
-        student_name: order.student,
-        status: order.rawStatus,
-        total_astrocoins: order.total_astrocoins || 0,
-      })),
-    low_stock: lowStock.sort((left, right) => left.available_quantity - right.available_quantity),
-    low_stock_threshold: 5,
-    active_products: activeProducts().length,
-    warehouses: allCatalogWarehouses().length,
-    total_stock_quantity: totalStock,
-    total_reserved_quantity: totalReserved,
-  };
-}
-
-function applyOpsSummary(summary) {
-  state.opsSummary = summary || null;
-  state.opsSummaryLoaded = Boolean(summary);
-}
-
 function staffRoleLabel(role) {
   return {
     superadmin: "Суперадмин",
@@ -2057,17 +2036,11 @@ function canManageStaffProfileForGroup(group) {
   const effectiveAssignments = activeAssignments.length ? activeAssignments : assignments;
   const targetRoles = new Set(effectiveAssignments.map((assignment) => assignment.role));
   if (actorRole === "superadmin") return targetRoles.size > 0;
-  if (actorRole === "partner_director") {
+  if (["partner_director", "admin"].includes(actorRole)) {
     return (
       targetRoles.size > 0 &&
       !targetRoles.has("superadmin") &&
       !targetRoles.has("partner_director")
-    );
-  }
-  if (actorRole === "admin") {
-    return (
-      targetRoles.size > 0 &&
-      [...targetRoles].every((role) => ["curator", "teacher"].includes(role))
     );
   }
   return false;
@@ -2195,6 +2168,8 @@ function applySession(session) {
     : DEFAULT_ACCRUAL_RULES.map((rule) => ({ ...rule }));
   state.account = session.account || null;
   state.staffRoles = Array.isArray(session.staff_roles) ? session.staff_roles : [];
+  state.staffIntroLevel = Number(session.staff_intro_level || 0);
+  state.collectionOffersEnabled = session.collection_offers_enabled === true;
   state.feedbackEnabled = session.feedback_enabled === true;
   state.teacherProfile = session.teacher_profile
     ? {
@@ -2333,6 +2308,7 @@ function applySession(session) {
     entry.category || "accrual",
     String(entry.id),
     entry.created_at,
+    entry.order_id ? String(entry.order_id) : "",
   ]);
 
   const staffRole = staffRoleToUiRole(session.staff_roles || []);
@@ -2392,6 +2368,12 @@ function applyAccessGate(message = state.accessMessage || "") {
     if (label) label.textContent = waitingForParent
       ? "Кабинет откроется после входа родителя."
       : message || "Родителю нужно открыть ссылку из письма школы, а ученику — свой QR-код у преподавателя. Завершите подключение в боте и нажмите «Проверить доступ».";
+    const attempt = qs("#accessAttempt");
+    if (attempt) {
+      attempt.hidden = !launchAttempt || !["connection_failed", "auth_required", "launch_missing"].includes(state.accessReason);
+      attempt.textContent = attempt.hidden ? "" : `Код попытки ${launchAttempt.slice(0, 8)}`;
+    }
+    if (retry && !retry.disabled) retry.textContent = state.accessReason === "connection_failed" ? "Повторить" : "Проверить доступ";
   }
   document.body.dataset.access = locked ? "locked" : "granted";
   refreshIcons();
@@ -2407,7 +2389,7 @@ function parentStudents() {
   return Array.from(unique.values());
 }
 
-async function loadParentInvitations() {
+async function loadParentInvitations(force = false) {
   if (apiContext.demoMode) {
     state.studentInvitations = new Map(
       parentStudents().map((student) => [
@@ -2432,7 +2414,7 @@ async function loadParentInvitations() {
     !state.hasAccess ||
     !apiContext.maxUserId ||
     !state.availableRoles.includes("parent") ||
-    state.studentInvitationsLoading
+    state.studentInvitationsLoading || (!force && state.studentInvitationsLoaded)
   ) {
     return;
   }
@@ -2442,6 +2424,7 @@ async function loadParentInvitations() {
     return;
   }
 
+  const tenantSlug = apiContext.tenantSlug;
   state.studentInvitationsLoading = true;
   renderParentInvitations();
   const invitations = new Map();
@@ -2451,7 +2434,7 @@ async function loadParentInvitations() {
         const response = await apiFetch(
           apiUrl(`/api/v1/miniapp/students/${encodeURIComponent(student.id)}/invitation`, {
             max_user_id: apiContext.maxUserId,
-            tenant_slug: apiContext.tenantSlug,
+            tenant_slug: tenantSlug,
           }),
         );
         if (!response.ok) throw new Error(await parseApiError(response));
@@ -2464,6 +2447,7 @@ async function loadParentInvitations() {
       }
     }),
   );
+  if (apiContext.tenantSlug !== tenantSlug) return;
   state.studentInvitations = invitations;
   state.studentInvitationsLoading = false;
   state.studentInvitationsLoaded = true;
@@ -2524,26 +2508,30 @@ async function loadTeacherInvitations(force = false, strict = false) {
   ) return;
 
   state.teacherInvitationsLoading = true;
+  const tenantSlug = apiContext.tenantSlug;
   renderTeacherInvitations();
   try {
     const response = await apiFetch(
       apiUrl("/api/v1/miniapp/students/invitations", {
         max_user_id: apiContext.maxUserId,
-        tenant_slug: apiContext.tenantSlug,
+        tenant_slug: tenantSlug,
       }),
     );
     if (!response.ok) throw new Error(await parseApiError(response));
     const invitations = await response.json();
+    if (tenantSlug !== apiContext.tenantSlug) return;
     state.teacherInvitations = new Map(
       invitations.map((item) => [String(item.student_id), { data: item, error: "" }]),
     );
     state.teacherInvitationsLoaded = true;
   } catch (error) {
     if (strict) throw error;
-    showNotice(error.message || "Не удалось загрузить QR-коды", "danger");
+    if (tenantSlug === apiContext.tenantSlug) showNotice(error.message || "Не удалось загрузить QR-коды", "danger");
   } finally {
-    state.teacherInvitationsLoading = false;
-    renderTeacherInvitations();
+    if (tenantSlug === apiContext.tenantSlug) {
+      state.teacherInvitationsLoading = false;
+      renderTeacherInvitations();
+    }
   }
 }
 

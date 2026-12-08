@@ -1,7 +1,7 @@
 import hashlib
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy import select
@@ -349,6 +349,24 @@ async def ensure_contact_student_link(
     return True
 
 
+def crm_student_values(row: CrmStudentRow) -> dict[str, str | date | None]:
+    values: dict[str, str | date | None] = {
+        "crm_deal_id": row.deal_id,
+        "crm_uuid": row.uuid,
+        "first_name": row.first_name,
+        "last_name": row.last_name,
+        "group_name": row.group_name,
+        "course_name": row.course_name,
+        "venue_name": row.venue_name,
+        "teacher_name": row.teacher_name,
+    }
+    if row.lms_student_id:
+        values["lms_student_id"] = normalize_student_code(row.lms_student_id)
+    if row.birth_date is not None:
+        values["birth_date"] = row.birth_date
+    return values
+
+
 async def upsert_crm_student_rows(
     db: AsyncSession,
     rows: list[CrmStudentRow],
@@ -455,25 +473,9 @@ async def upsert_crm_student_rows(
         else:
             previous_status = student.status
             previous_group_name = student.group_name
-            incoming_values = {
-                "crm_deal_id": row.deal_id,
-                "crm_uuid": row.uuid,
-                "first_name": row.first_name,
-                "last_name": row.last_name,
-                "group_name": row.group_name,
-                "course_name": row.course_name,
-                "venue_name": row.venue_name,
-                "teacher_name": row.teacher_name,
-            }
-            if row.lms_student_id:
-                incoming_values["lms_student_id"] = normalize_student_code(
-                    row.lms_student_id
-                )
-            if row.birth_date is not None:
-                incoming_values["birth_date"] = row.birth_date
             changed_fields = [
                 field
-                for field, incoming_value in incoming_values.items()
+                for field, incoming_value in crm_student_values(row).items()
                 if getattr(student, field) != incoming_value
             ]
             if student.status != student_status:
