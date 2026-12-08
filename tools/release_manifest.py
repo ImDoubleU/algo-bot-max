@@ -11,13 +11,16 @@ SOURCES = (
     "app", "alembic", "alembic.ini", "pyproject.toml",
     "requirements-prod.txt", "requirements-games.txt",
 )
+TEXT_EXTENSIONS = {".css", ".js", ".html", ".json", ".py", ".txt", ".toml", ".ini", ".svg"}
 
 
 def git(*args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(ROOT), *args])
 
 
-def fingerprint(content: bytes) -> dict[str, int | str]:
+def fingerprint(name: str, content: bytes) -> dict[str, int | str]:
+    if PurePosixPath(name).suffix in TEXT_EXTENSIONS:
+        content = content.replace(b"\r\n", b"\n")
     return {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
 
 
@@ -27,7 +30,7 @@ def build(revision: str) -> dict:
     return {
         "commit": commit,
         "files": {
-            name: fingerprint(git("show", f"{commit}:{name}"))
+            name: fingerprint(name, git("show", f"{commit}:{name}"))
             for name in files.decode("utf-8").split("\0")
             if name and not name.startswith("app/cli/")
         },
@@ -44,7 +47,7 @@ def check(manifest: dict, directory: Path) -> list[str]:
             raise ValueError(f"Path outside the deployment directory: {name}")
         if not path.is_file():
             differences.append(f"missing {name}")
-        elif fingerprint(path.read_bytes()) != expected:
+        elif fingerprint(name, path.read_bytes()) != expected:
             differences.append(f"changed {name}")
     return differences
 
