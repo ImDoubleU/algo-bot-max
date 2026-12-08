@@ -123,7 +123,7 @@ def test_teacher_accrual_receipt_and_delivery_queue(feedback_browser):
     page.locator(".accrual-bulk [data-selected-accrual]").click()
     receipt = page.locator("#recentAccrualReceipt")
     expect(receipt).to_contain_text("начислено")
-    expect(receipt).to_contain_text(re.compile(r"по \d+ AC"))
+    expect(receipt).to_contain_text(re.compile(r"2 ученикам начислено по \d+\s+АС"))
     expect(page.locator("[data-accrual-student-check]:checked")).to_have_count(selected_count)
     page.evaluate("hideNotice()")
     receipt.locator("[data-undo-recent-accrual]").click()
