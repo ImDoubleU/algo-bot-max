@@ -36,11 +36,18 @@ function feedbackStudents() {
 }
 
 function feedbackGroups() {
-  return [...new Set([...feedbackStudents().map(studentGroupName).filter(Boolean),
-    ...Object.keys(feedbackState.schedules).filter((group) => feedbackState.schedules[group].custom_group)])].sort((a, b) => {
-    const left = feedbackGroupOrder(a), right = feedbackGroupOrder(b);
-    return left[0] - right[0] || left[1] - right[1] || a.localeCompare(b, "ru");
-  });
+  const groups = new Set([
+    ...feedbackStudents().map(studentGroupName).filter(Boolean),
+    ...Object.keys(feedbackState.schedules).filter((group) => feedbackState.schedules[group].custom_group),
+  ]);
+  return [...groups].map((name) => {
+    const schedule = feedbackState.schedules[name];
+    const savedSchedule = schedule?.custom_group || feedbackState.serverVersions[name] ? schedule : null;
+    const [day, time] = feedbackGroupOrder(name, savedSchedule);
+    return { name, day, time };
+  })
+    .sort((a, b) => a.day - b.day || a.time - b.time || a.name.localeCompare(b.name, "ru"))
+    .map(({ name }) => name);
 }
 
 function feedbackCustomGroup(group = feedbackState.group) {
@@ -402,8 +409,7 @@ async function renderFeedback() {
           <textarea id="feedbackText" class="feedback-text" maxlength="20000" placeholder="Сообщение о занятии" ${feedbackState.generated || (feedbackState.rowId && feedbackState.lesson === null) ? "" : "disabled"}>${escapeHtml(feedbackState.text)}</textarea>
           <div class="feedback-output-actions">
             <button class="primary-action" data-feedback-copy type="button" ${feedbackState.text.trim() && !feedbackState.stale ? "" : "disabled"}><i data-lucide="copy"></i>Скопировать</button>
-            <button class="secondary-action feedback-mobile-action" data-feedback-new type="button">Сформировать новое</button>
-            ${nextGroup ? `<button class="secondary-action feedback-mobile-action" data-feedback-group="${escapeHtml(nextGroup)}" type="button">Следующая группа <i data-lucide="arrow-right"></i></button>` : ""}
+            ${nextGroup ? `<button class="secondary-action" data-feedback-group="${escapeHtml(nextGroup)}" data-feedback-next type="button">Следующая группа <i data-lucide="arrow-right"></i></button>` : ""}
           </div>
         </section>
       </div>
@@ -856,7 +862,7 @@ document.addEventListener("click", async (event) => {
   const data = button.dataset;
   try {
     if (data.feedbackGroup) {
-      if (await feedbackChangeGroup(data.feedbackGroup) && button.classList.contains("feedback-mobile-action")) {
+      if (await feedbackChangeGroup(data.feedbackGroup) && "feedbackNext" in data && feedbackMobileLayout.matches) {
         const groupSelect = qs("#feedbackGroupSelect");
         groupSelect?.focus({ preventScroll: true });
         groupSelect?.scrollIntoView({ block: "center" });
@@ -864,11 +870,6 @@ document.addEventListener("click", async (event) => {
     } else if ("feedbackScheduleToggle" in data) {
       const schedule = qs("#feedbackScheduleSettings");
       schedule.open = !schedule.open;
-    } else if ("feedbackNew" in data) {
-      feedbackState.mobileResult = false;
-      await renderFeedback();
-      qs(".feedback-generate")?.focus({ preventScroll: true });
-      qs(".feedback-compose-card")?.scrollIntoView({ block: "start" });
     } else if (data.feedbackTab || data.feedbackRow) {
       if (!await feedbackCanLeaveEditor()) return;
       if (data.feedbackTab && data.feedbackTab !== "manual" && feedbackState.tab === "manual"

@@ -359,11 +359,18 @@ def test_every_course_pair_has_complete_valid_materials_after_switch(feedback_pa
 
 def test_weekday_and_time_group_order(feedback_page):
     ordered = feedback_page.evaluate("""() => {
-      const groups=['ВП сб 14:00', 'ПП вс 14-00', 'КГ сб 12:00', 'ПС вс 10:00', 'ГД пн 18:00'];
-      return groups.sort((a,b) => {const x=feedbackGroupOrder(a), y=feedbackGroupOrder(b);
+      const groups=['ВП сб 14:00', 'ПП вс 14-00', 'КГ сб 12:00', 'ПС вс 10:00',
+        'ГД пн 18:00', 'ВП (ПТ15:00)', 'Занятие в пятницу 17:00', 'Индивидуальное занятие', 'Без расписания'];
+      const schedules = {'Индивидуальное занятие': {
+        rows: [{date:'2026-12-10',skipped:true},{date:'2026-12-11'},{date:'2026-12-18'}]
+      }};
+      return groups.sort((a,b) => {const x=feedbackGroupOrder(a,schedules[a]), y=feedbackGroupOrder(b,schedules[b]);
         return x[0]-y[0] || x[1]-y[1];});
     }""")
-    assert ordered == ["ГД пн 18:00", "КГ сб 12:00", "ВП сб 14:00", "ПС вс 10:00", "ПП вс 14-00"]
+    assert ordered == [
+        "ГД пн 18:00", "ВП (ПТ15:00)", "Занятие в пятницу 17:00", "Индивидуальное занятие",
+        "КГ сб 12:00", "ВП сб 14:00", "ПС вс 10:00", "ПП вс 14-00", "Без расписания",
+    ]
 
 
 def test_anchor_date_repeat_insertion_and_disabled_lesson_reflow(feedback_page):
@@ -1027,9 +1034,8 @@ def test_mobile_feedback_result_replaces_compose_and_allows_switching_groups(fee
     assert not page.locator(".feedback-compose-card").is_visible()
     assert page.locator("#feedbackText").is_visible()
     assert page.locator("[data-feedback-copy]").is_enabled()
-    page.locator("[data-feedback-new]").click()
-    assert page.locator(".feedback-compose-card").is_visible()
-    page.locator(".feedback-generate").click()
+    actions = [text.strip() for text in page.locator(".feedback-output-actions button").all_text_contents()]
+    assert actions == ["Скопировать", "Следующая группа"]
     next_group = page.get_by_role("button", name="Следующая группа")
     next_name = next_group.get_attribute("data-feedback-group")
     next_group.click()

@@ -61,11 +61,38 @@ function feedbackNewRow(date, lesson, number = lesson) {
   return { id: crypto.randomUUID(), date, lesson, number, repeat: false, skipped: false };
 }
 
-function feedbackGroupOrder(group) {
-  const day = /(?:^|[\s,])(пн|вт|ср|чт|пт|сб|вс)(?:[\s,]|$)/i.exec(group);
-  const time = /(?:^|\s)(\d{1,2})[:\-](\d{2})(?:\s|$)/.exec(group);
-  return [(day ? ["пн", "вт", "ср", "чт", "пт", "сб", "вс"].indexOf(day[1].toLowerCase()) : 7),
-    time ? Number(time[1]) * 60 + Number(time[2]) : 1440];
+const feedbackWeekdayNames = [
+  "пн|понедельник(?:ам)?",
+  "вт|вторник(?:ам)?",
+  "ср|сред(?:а|у|е|ам)",
+  "чт|четверг(?:ам)?",
+  "пт|пятниц(?:а|у|е|ам)",
+  "сб|суббот(?:а|у|е|ам)",
+  "вс|воскресень(?:е|я|ю|ям)",
+].map((names) => new RegExp(`(?:^|[^\\p{L}\\d])(?:${names})(?=$|[^\\p{L}])`, "iu"));
+
+function feedbackScheduleWeekday(schedule) {
+  const weekdays = schedule?.cadence?.weekdays;
+  if (schedule?.cadence?.kind === "weekdays" && weekdays?.length) {
+    return Math.min(...weekdays.map((day) => (day + 6) % 7));
+  }
+  const counts = Array(7).fill(0);
+  for (const row of schedule?.rows || []) {
+    if (row.skipped || !feedbackValidDate(row.date)) continue;
+    const weekday = new Date(`${row.date}T12:00:00Z`).getUTCDay();
+    counts[(weekday + 6) % 7]++;
+  }
+  const highestCount = Math.max(...counts);
+  return highestCount ? counts.indexOf(highestCount) : 7;
+}
+
+function feedbackGroupOrder(group, schedule) {
+  const day = feedbackWeekdayNames.findIndex((pattern) => pattern.test(group));
+  const time = /(?:^|[^\d])([01]?\d|2[0-3])[:-]([0-5]\d)(?!\d)/.exec(group);
+  return [
+    day >= 0 ? day : feedbackScheduleWeekday(schedule),
+    time ? Number(time[1]) * 60 + Number(time[2]) : 1440,
+  ];
 }
 
 function feedbackRenumber(rows, firstNumber = 1) {

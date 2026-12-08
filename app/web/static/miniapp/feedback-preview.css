@@ -257,7 +257,7 @@
   .feedback-message-settings[open] > summary { padding-inline: 0; }
 }
 
-.feedback-mobile-groups, .feedback-mobile-action { display: none; }
+.feedback-mobile-groups { display: none; }
 
 @media (max-width: 640px) {
   .feedback-mobile-groups {
@@ -273,9 +273,8 @@
   .feedback-mobile-groups + .feedback-group-toolbar, .feedback-group-grid,
   .feedback-schedule-settings:not([open]), .feedback-schedule-settings > summary,
   .feedback-workspace-grid:not(.has-mobile-result) .feedback-output-card,
-  .feedback-workspace-grid.has-mobile-result .feedback-compose-card { display: none; }
+  #feedbackTabPanel[aria-labelledby="feedbackTab-groups"] .feedback-workspace-grid.has-mobile-result .feedback-compose-card { display: none; }
   .feedback-workspace-grid { align-items: start; }
   .feedback-output-actions { display: grid; gap: 8px; }
-  .feedback-output-actions .feedback-mobile-action { display: inline-flex; min-height: 44px; }
   #feedbackWorkspace .feedback-text { min-height: 220px; height: 38dvh; font-size: 16px; }
 }

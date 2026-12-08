@@ -12,8 +12,6 @@ def test_manual_material_is_not_treated_as_a_repeat(feedback_page, width):
     page.set_viewport_size({"width": width, "height": 900})
     page.locator('[data-feedback-tab="manual"]').click()
     for lesson in ("3", "4"):
-        if not page.locator("#feedbackLesson").is_visible():
-            page.locator("[data-feedback-new]").click()
         page.locator("#feedbackLesson").select_option(lesson)
         page.locator('#feedbackComposeForm [type="submit"]').click()
         assert page.evaluate("feedbackState.repeat") is False
