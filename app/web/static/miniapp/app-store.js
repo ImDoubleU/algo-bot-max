@@ -2009,7 +2009,7 @@ function renderOrderFulfillmentSummary() {
         </div>
         ${selectedRouteOrders.length ? `<div class="fulfillment-selection-bar">
           <span>Выбрано: <b>${selectedRouteOrders.length}</b></span>
-          <button class="primary-action" type="button" data-fulfillment-deliver-selected><i data-lucide="map-pin-check"></i>Доставлено на площадку</button>
+          <button class="primary-action" type="button" data-fulfillment-deliver-selected><i data-lucide="map-pin-check"></i>Отметить доставку</button>
         </div>` : ""}
       </section>`
     : "";

@@ -2471,12 +2471,19 @@ function renderRecentAccrual() {
   }
   const timeLeft = Date.parse(receipt.undoUntil) - Date.now();
   const canUndo = !receipt.undone && timeLeft > 0;
-  section.innerHTML = `<div><strong>Последнее начисление</strong>
-    <span>${escapeHtml(receipt.reason)} · ${Number(receipt.count)} учен. · по ${Number(receipt.amount)} AC</span>
+  section.innerHTML = `<div><strong>${escapeHtml(accrualSummary(receipt.count, receipt.amount))}</strong>
+    <span>${escapeHtml(receipt.reason)}</span>
     <small>${receipt.undone ? "Отменено" : escapeHtml(formatOrderDate(receipt.createdAt))}</small>
     </div>${canUndo ? `<button class="secondary-action" type="button" data-undo-recent-accrual
       ${state.accrualUndoPending ? "disabled" : ""}>Отменить начисление</button>` : ""}`;
   if (canUndo) recentAccrualTimer = setTimeout(renderRecentAccrual, Math.min(timeLeft + 100, 301000));
+}
+
+function accrualSummary(count, amount) {
+  const learners = Number(count);
+  const recipient = new Intl.PluralRules("ru-RU").select(learners) === "one" ? "ученику" : "ученикам";
+  const each = learners > 1 ? "по " : "";
+  return `${learners.toLocaleString("ru-RU")} ${recipient} начислено ${each}${Number(amount).toLocaleString("ru-RU")} АС`;
 }
 
 async function undoAccrualBatch(receipt) {
@@ -2538,7 +2545,7 @@ async function accrueStudents(targets, amount, reason, groupLabel = "", customRe
       createdAt: new Date().toISOString(), undoUntil: new Date(Date.now() + 300000).toISOString(),
     };
     rememberAccrualReceipt(receipt);
-    showNotice(`Начислено ${targets.length} учен.: по ${amount} AC · ${reason}`, "ok", {
+    showNotice(`${accrualSummary(targets.length, amount)}\n${reason}`, "ok", {
       actionLabel: "Отменить",
       onAction: () => undoAccrualBatch(receipt),
       duration: 5000,
@@ -2589,7 +2596,7 @@ async function accrueStudents(targets, amount, reason, groupLabel = "", customRe
     state.accrualRequestKey = "";
     state.accrualRequestSignature = "";
     renderAll();
-    showNotice(`Начислено ${result.credited_students} учен.: по ${amount} AC · ${reason}`, "ok", {
+    showNotice(`${accrualSummary(result.credited_students, amount)}\n${reason}`, "ok", {
       actionLabel: receipt.undoUntil ? "Отменить" : "",
       onAction: () => undoAccrualBatch(receipt),
       duration: 5000,

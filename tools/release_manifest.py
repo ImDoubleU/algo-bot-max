@@ -11,7 +11,7 @@ SOURCES = (
     "app", "alembic", "alembic.ini", "pyproject.toml",
     "requirements-prod.txt", "requirements-games.txt",
 )
-TEXT_EXTENSIONS = {".css", ".js", ".html", ".json", ".py", ".txt", ".toml", ".ini", ".svg"}
+TEXT_EXTENSIONS = {".css", ".js", ".html", ".json", ".py", ".txt", ".toml", ".ini", ".svg", ".vtt"}
 
 
 def git(*args: str) -> bytes:
@@ -32,7 +32,7 @@ def build(revision: str) -> dict:
         "files": {
             name: fingerprint(name, git("show", f"{commit}:{name}"))
             for name in files.decode("utf-8").split("\0")
-            if name and not name.startswith("app/cli/")
+            if name and not name.startswith("app/cli/") and not name.endswith("/.gitkeep")
         },
     }
 

@@ -16402,6 +16402,7 @@ svg + .icon-fallback {
 }
 
 .recent-accrual-receipt > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+#noticeMessage { white-space: pre-line; }
 .recent-accrual-receipt small { color: var(--muted); }
 #accrualResultCount:empty { display: none; }
 .recent-accrual-receipt .secondary-action { flex-shrink: 0; }

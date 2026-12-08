@@ -1828,8 +1828,8 @@ function orderStatusLabel(status) {
     created: "Зарезервирован",
     reserved: "Зарезервирован",
     awaiting_delivery: "Ожидает доставки",
-    delivered_to_venue: "Доставлен на площадку",
-    transferred_to_teacher: "Учитель получил заказ",
+    delivered_to_venue: "На площадке",
+    transferred_to_teacher: "У преподавателя",
     issued_to_student: ["student", "parent"].includes(state.role)
       ? "Заказ получен"
       : "Заказ передан ученику",
