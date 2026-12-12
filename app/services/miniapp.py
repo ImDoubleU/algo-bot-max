@@ -3512,12 +3512,11 @@ async def acknowledge_staff_intro(
     if current_role != role or role not in STAFF_INTRO_LEVELS:
         raise MiniAppStoreError("Права изменились. Обновите кабинет", status_code=403)
     level = STAFF_INTRO_LEVELS[role]
-    if outcome in {"completed", "skipped"}:
-        await db.execute(
-            update(MaxAccount)
-            .where(MaxAccount.id == account.id, MaxAccount.staff_intro_level < level)
-            .values(staff_intro_level=level)
-        )
+    await db.execute(
+        update(MaxAccount)
+        .where(MaxAccount.id == account.id, MaxAccount.staff_intro_level < level)
+        .values(staff_intro_level=level)
+    )
     db.add(AuditLog(
         tenant_id=tenant.id, actor_account_id=account.id, entity_type="staff_intro",
         entity_id=str(account.id), action=f"staff_intro.{outcome}",

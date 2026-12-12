@@ -96,7 +96,6 @@ const staffIntroSteps = [
 
 let staffIntro = null;
 const staffIntroAcknowledged = new Map();
-const staffIntroDismissed = new Set();
 let staffIntroFrame = 0;
 const staffIntroObserver = new MutationObserver(queueStaffIntroTarget);
 
@@ -110,11 +109,10 @@ function maybeShowStaffIntro({ manual = false, trigger = document.activeElement 
   }
   const account = apiContext.maxUserId;
   const seen = Math.max(state.staffIntroLevel || 0, staffIntroAcknowledged.get(account) || 0);
-  const launchKey = `${account}:${role}`;
   if (staffIntro && (staffIntro.account !== account || staffIntro.role !== role || (!staffIntro.manual && seen >= spec[0]))) {
     closeStaffIntro();
   }
-  if (staffIntro || (!manual && (seen >= spec[0] || staffIntroDismissed.has(launchKey))) || state.teacherProfileDialogOpen || !account ||
+  if (staffIntro || (!manual && seen >= spec[0]) || state.teacherProfileDialogOpen || !account ||
       apiContext.demoMode || qs(".dialog-backdrop:not([hidden]), dialog[open]")) return;
 
   const coveredLevel = manual ? 0 : seen;
@@ -124,7 +122,7 @@ function maybeShowStaffIntro({ manual = false, trigger = document.activeElement 
     views.includes(step.view) &&
     (!step.available || step.available()));
   staffIntro = { account, role, level: spec[0], roleLabel: spec[1], seen: coveredLevel,
-    steps, index: -1, manual, launchKey, trigger };
+    steps, index: -1, manual, trigger };
   staffIntroObserver.observe(qs(".app-shell"), {
     childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "open"],
   });
@@ -387,8 +385,7 @@ async function finishStaffIntro(outcome) {
     });
     if (!response.ok) throw new Error(await parseApiError(response));
     const result = await response.json();
-    if (outcome === "dismissed") staffIntroDismissed.add(intro.launchKey);
-    else staffIntroAcknowledged.set(intro.account, result.staff_intro_level);
+    staffIntroAcknowledged.set(intro.account, result.staff_intro_level);
     if (staffIntro !== intro) return;
     state.staffIntroLevel = result.staff_intro_level;
     closeStaffIntro();

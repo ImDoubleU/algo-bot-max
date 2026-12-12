@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import app.db.base  # noqa: F401
 from app.core.config import get_settings
 from app.models.account import MaxAccount, StaffRoleAssignment, StaffVenueScope
+from app.models.audit import AuditLog
 from app.models.base import Base
 from app.models.enums import (
     AssignmentStatus,
@@ -54,6 +55,7 @@ from app.services.max_notifications import (
 )
 from app.services.miniapp import (
     MiniAppStoreError,
+    acknowledge_staff_intro,
     create_miniapp_student,
     get_miniapp_session,
     list_miniapp_student_ledger,
@@ -932,6 +934,37 @@ async def test_admin_can_add_second_role_to_existing_staff_account(db_session) -
         )
         == 1
     )
+
+
+async def test_dismissed_director_guide_is_remembered_at_next_launch(db_session) -> None:
+    await upsert_crm_student_rows(
+        db_session, [crm_row()],
+        defaults=CrmSyncDefaults(partner_slug="partner-a", partner_name="Партнер A"),
+    )
+    tenant = await db_session.scalar(select(Tenant))
+    director = MaxAccount(max_user_id=1020, staff_intro_level=3)
+    db_session.add(director)
+    await db_session.flush()
+    db_session.add(StaffRoleAssignment(
+        tenant_id=tenant.id, account_id=director.id, role=StaffRole.PARTNER_DIRECTOR,
+        status=AssignmentStatus.ACTIVE,
+    ))
+    await db_session.commit()
+
+    level = await acknowledge_staff_intro(
+        db_session, max_user_id=director.max_user_id, tenant_slug=tenant.slug,
+        role=StaffRole.PARTNER_DIRECTOR, outcome="dismissed",
+    )
+    assert level == 4
+    db_session.expunge_all()
+    session = await get_miniapp_session(
+        db_session, max_user_id=director.max_user_id, tenant_slug=tenant.slug,
+    )
+    assert session.staff_intro_level == 4
+    dismissal = await db_session.scalar(select(AuditLog).where(
+        AuditLog.actor_account_id == director.id, AuditLog.entity_type == "staff_intro",
+    ))
+    assert dismissal.action == "staff_intro.dismissed"
 
 
 async def test_superadmin_role_takes_priority_over_combined_director_role(db_session) -> None:
