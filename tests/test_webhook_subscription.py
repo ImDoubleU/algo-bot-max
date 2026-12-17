@@ -5,7 +5,8 @@ from unittest.mock import Mock
 import pytest
 
 from app.bot.max_client import UPDATE_TYPES
-from app.cli.ensure_webhook import ensure_subscription
+from app.cli.ensure_webhook import ensure_subscription, save_subscription_observation
+from deploy.scripts.send_webhook_alert import deliver_pending
 
 URL = "https://bot.example.ru/api/v1/max/webhook"
 SECRET = "test-only-secret"
@@ -50,9 +51,10 @@ def test_another_endpoint_is_never_overwritten_or_subscribed_in_parallel():
     client.delete_subscription.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "response", [{}, {"subscriptions": None}, {"subscriptions": "bad"}, {"subscriptions": [None]}]
-)
+@pytest.mark.parametrize("response", [
+    {}, {"subscriptions": None}, {"subscriptions": "bad"}, {"subscriptions": [None]},
+    {"subscriptions": [{}]},
+])
 def test_invalid_api_results_cannot_trigger_a_registration(response):
     client = Mock()
     client.get_subscriptions.return_value = response
@@ -94,3 +96,54 @@ def test_insecure_configurations_do_not_touch_max(url):
     with pytest.raises(ValueError):
         ensure_subscription(client, url=url, secret=SECRET, ready=lambda: True)
     client.get_subscriptions.assert_not_called()
+
+
+def test_extra_subscription_is_reported_even_when_expected_is_present():
+    client, report = Mock(), Mock()
+    extra = "https://other.example/hook"
+    client.get_subscriptions.return_value = {"subscriptions": [{"url": URL}, {"url": extra}]}
+    with pytest.raises(RuntimeError, match="different webhook"):
+        ensure_subscription(client, url=URL, secret=SECRET, ready=lambda: True, report=report)
+    report.assert_called_once_with({URL, extra})
+    client.create_subscription.assert_not_called()
+    client.delete_subscription.assert_not_called()
+
+
+def test_missing_subscription_is_reported_before_recovery():
+    client, report = Mock(), Mock()
+    client.get_subscriptions.side_effect = [
+        {"subscriptions": []}, {"subscriptions": [{"url": URL}]},
+    ]
+
+    def create(**kwargs):
+        report.assert_called_once_with(set())
+        return {"success": True}
+
+    client.create_subscription.side_effect = create
+    assert ensure_subscription(
+        client, url=URL, secret=SECRET, ready=lambda: True, report=report,
+    ) == "restored"
+
+
+def test_notifications_retry_and_deduplicate_across_checks(tmp_path):
+    observations = tmp_path / "subscriptions.json"
+    markers = tmp_path / "delivery"
+    markers.mkdir()
+    extra = "https://other.example/private-token?secret=value"
+    for urls in ({URL, extra}, {URL, extra}, {URL}, set(), {URL}):
+        save_subscription_observation(observations, expected=URL, urls=urls)
+    send = Mock(side_effect=OSError)
+    with pytest.raises(OSError):
+        deliver_pending(observations, markers, send)
+    send = Mock()
+    assert deliver_pending(observations, markers, send) == 2
+    first, second = (call.args[0] for call in send.call_args_list)
+    assert "other.example" in first
+    assert "private-token" not in first and "secret=value" not in first
+    assert "отсутствовал штатный вебхук" in second
+    assert deliver_pending(observations, markers, send) == 0
+    save_subscription_observation(observations, expected=URL, urls={extra})
+    assert deliver_pending(observations, markers, send) == 1
+    latest = send.call_args.args[0]
+    assert "отсутствовал штатный вебхук" in latest
+    assert "other.example" in latest

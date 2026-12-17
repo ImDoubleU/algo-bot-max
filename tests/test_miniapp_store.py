@@ -1697,7 +1697,10 @@ async def test_staff_can_accrue_astrocoins_from_miniapp(db_session) -> None:
     assert len(entries) == 1
 
 
-async def test_repeated_accrual_request_does_not_credit_twice(db_session) -> None:
+@pytest.mark.parametrize("recipient_count", [1, 101])
+async def test_repeated_accrual_request_does_not_credit_twice(
+    db_session, recipient_count
+) -> None:
     student = await seed_linked_student(db_session)
     account = await db_session.scalar(select(MaxAccount).where(MaxAccount.max_user_id == 53364725))
     assert account is not None
@@ -1710,11 +1713,22 @@ async def test_repeated_accrual_request_does_not_credit_twice(db_session) -> Non
             status=AssignmentStatus.ACTIVE,
         )
     )
+    classmates = [
+        Student(
+            tenant_id=student.tenant_id,
+            first_name=f"Ученик {index}",
+            teacher_name=student.teacher_name,
+            student_access_code=f"accrual-student-{index}",
+        )
+        for index in range(1, recipient_count)
+    ]
+    db_session.add_all(classmates)
     await db_session.commit()
+    student_ids = [student.id, *(classmate.id for classmate in classmates)]
     payload = MiniAppAccrualCreate(
         max_user_id=53364725,
         tenant_slug="nizhniy-novgorod-partner-a",
-        student_ids=[student.id],
+        student_ids=student_ids,
         amount=75,
         reason="За проект на уроке",
         request_key="accrual-request-0001",
@@ -1739,10 +1753,12 @@ async def test_repeated_accrual_request_does_not_credit_twice(db_session) -> Non
             )
         )
     ).all()
-    assert repeated.credited_students == 1
+    assert repeated.credited_students == recipient_count
+    assert repeated.total_astrocoins == 75 * recipient_count
     assert wallet is not None
     assert wallet.balance == 1075
-    assert len(entries) == 1
+    assert {entry.student_id for entry in entries} == set(student_ids)
+    assert len(entries) == recipient_count
 
 
 async def test_admin_can_adjust_inventory_and_write_stock_movement(db_session) -> None:

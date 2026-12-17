@@ -1,0 +1,16 @@
+[Unit]
+Description=Send Algo MAX webhook alerts to Telegram
+After=network-online.target
+ConditionPathExists=/etc/algo-max/webhook-alert.env
+
+[Service]
+Type=oneshot
+DynamicUser=true
+EnvironmentFile=/etc/algo-bot/telegram.env
+EnvironmentFile=/etc/algo-max/webhook-alert.env
+StateDirectory=algo-max-webhook-alert
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/algo-max/webhook-alert.py
+TimeoutStartSec=50
+NoNewPrivileges=true
+PrivateTmp=true

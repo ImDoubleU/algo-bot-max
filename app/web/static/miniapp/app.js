@@ -1132,7 +1132,7 @@ function renderOrderDialog(order) {
       <button class="primary-action" type="button" data-issue-digital-order="${escapeHtml(order.backendId || order.id)}"><i data-lucide="${hasAccountItems ? "circle-check" : "send"}"></i>${hasAccountItems ? "Подтвердить выполнение" : "Отправить коды ученику"}</button>
     </section>` : ""}
     ${order.instruction && order.rawStatus === "issued_to_student" && !isTeacherOrderView()
-      && !orderIsFromOtherTenant(order) ? `<section class="order-detail-section">
+      && (!orderIsFromOtherTenant(order) || canManageDigitalOrder(order)) ? `<section class="order-detail-section">
       <h3>Инструкция</h3><button class="secondary-action order-instruction-download" type="button"
         data-download-order-instruction="${escapeHtml(order.backendId || order.id)}">
         <i data-lucide="file-down"></i><span>${escapeHtml(order.instruction.filename)}</span>
@@ -1159,7 +1159,8 @@ function renderOrderDialog(order) {
 async function openOrderDetails(orderId, { keepTenant = false } = {}) {
   let order = orders.find((item) => item.id === orderId || item.backendId === orderId);
   if (!order) return;
-  if (!keepTenant && orderIsFromOtherTenant(order) && state.availableTenants?.some((tenant) => tenant.tenant_slug === order.tenantSlug)) {
+  const canOpenInPlace = keepTenant || (orderIsDigital(order) && canManageDigitalOrder(order));
+  if (!canOpenInPlace && orderIsFromOtherTenant(order) && state.availableTenants?.some((tenant) => tenant.tenant_slug === order.tenantSlug)) {
     const targetTenant = order.tenantSlug;
     await switchTenant(targetTenant);
     if (apiContext.tenantSlug !== targetTenant) return;
@@ -1635,7 +1636,7 @@ async function issueDigitalOrder(orderId) {
       order.tone = orderStatusTone(order.rawStatus);
     } else {
       const payload = JSON.stringify({ max_user_id: Number(apiContext.maxUserId),
-        tenant_slug: apiContext.tenantSlug || undefined, items });
+        tenant_slug: order.tenantSlug || apiContext.tenantSlug || undefined, items });
       let body = payload;
       const headers = {};
       if (instruction) {
@@ -1673,7 +1674,7 @@ async function downloadOrderInstruction(orderId) {
   try {
     if (!url) {
       const params = new URLSearchParams({max_user_id: apiContext.maxUserId,
-        tenant_slug: apiContext.tenantSlug});
+        tenant_slug: order.tenantSlug || apiContext.tenantSlug});
       const response = await apiFetch(`/api/v1/miniapp/orders/${encodeURIComponent(orderId)}/instruction?${params}`);
       if (!response.ok) throw new Error(await parseApiError(response));
       url = URL.createObjectURL(await response.blob());

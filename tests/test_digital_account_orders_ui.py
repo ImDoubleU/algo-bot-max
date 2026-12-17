@@ -92,39 +92,61 @@ def test_electronic_tab_shows_only_pending_orders(feedback_browser, role):
     context.close()
 
 
-def test_manager_can_open_order_from_other_city(feedback_browser):
+@pytest.mark.parametrize(("role", "current_city", "order_city", "recipient", "action"), [
+    ("superadmin", "n-novgorod", "bor", None, "Отправить код"),
+    ("partner_director", "bor", "n-novgorod", "roblox_username", "Выполнить заказ"),
+])
+def test_manager_can_fulfill_order_from_other_city(
+    feedback_browser, role, current_city, order_city, recipient, action,
+):
     browser, base = feedback_browser
     context = browser.new_context(viewport={"width": 1440, "height": 900})
     page = context.new_page()
     page.route("https://st.max.ru/**", lambda route: route.abort())
-    page.goto(base + "/miniapp?demo=1&demo_role=partner_director&view=orders",
+    page.goto(base + f"/miniapp?demo=1&demo_role={role}&view=orders",
               wait_until="networkidle")
-    page.evaluate("""() => {
-      apiContext.tenantSlug='n-novgorod'; apiContext.demoMode=false;
+    page.evaluate("""({currentCity, orderCity, recipient}) => {
+      apiContext.tenantSlug=currentCity; apiContext.demoMode=false; apiContext.maxUserId=88001;
       state.availableTenants=[{tenant_slug:'n-novgorod'}, {tenant_slug:'bor'}];
       state.canManageTenants=true; state.orderViewMode='management';
+      state.staffIntroLevel=staffIntroRoles[primaryStaffRole()][0];
       switchTenant=async slug => {window.switchedOrderCity=slug; apiContext.tenantSlug=slug;};
-    }""")
-    page.evaluate("const foreign=(" + ORDER + ")(); foreign.studentId='foreign-student';"
-                  " foreign.tenantSlug='bor'; foreign.schoolName='Бор';"
-                  " orders.unshift(foreign); state.orderStatusFilter='electronic'; renderAll()")
-    assert page.evaluate("ordersForCurrentRole().some(o => o.backendId==='demo-account-order')")
-    card = page.locator('#ordersTable [data-open-order="demo-account-order"]').first
-    assert "Бор" in card.locator("xpath=ancestor::article").inner_text()
-    card.click()
-    page.wait_for_function("window.switchedOrderCity==='bor'")
+      const order=(""" + ORDER + """)();
+      order.backendId='foreign-order'; order.studentId='foreign-student';
+      order.tenantSlug=orderCity; order.schoolName=orderCity==='bor' ? 'Бор' : 'Нижний Новгород';
+      order.items[0].recipientField=recipient; order.items[0].recipientValue=recipient ? 'Child_2026' : '';
+      orders.unshift(order); state.orderStatusFilter='electronic'; renderAll();
+      refreshOrderAndInventoryState=async () => {order.rawStatus='issued_to_student';};
+    }""", {"currentCity": current_city, "orderCity": order_city, "recipient": recipient})
+    page.route("**/orders/foreign-order/issue-digital", lambda route: route.fulfill(json={}))
+    card = page.locator('#ordersTable [data-order-id="foreign-order"]')
+    assert ("Бор" if order_city == "bor" else "Нижний Новгород") in card.inner_text()
+    card.get_by_role("button", name=action, exact=True).click()
     assert page.locator("#orderDialog").is_visible()
-    assert "Бор" in page.locator("#orderDialogContent").inner_text()
-    assert page.locator("[data-issue-digital-order]").is_visible()
+    if not recipient:
+        page.locator("[data-digital-issue-item]").fill("TEST-ROBLOX-CODE")
+    page.locator("[data-issue-digital-order]").click()
+    with page.expect_request("**/orders/foreign-order/issue-digital") as request:
+        page.locator("#confirmConfirmationButton").click()
+    assert request.value.post_data_json == {
+        "tenant_slug": order_city,
+        "max_user_id": 88001,
+        "items": [{"order_item_id": "account-item", "codes": [] if recipient else ["TEST-ROBLOX-CODE"]}],
+    }
+    page.wait_for_function("orders[0].rawStatus === 'issued_to_student'")
+    assert page.evaluate("apiContext.tenantSlug") == current_city
+    assert page.evaluate("window.switchedOrderCity === undefined")
     page.locator("#closeOrderDialogButton").click()
     page.evaluate("""() => {
-      apiContext.tenantSlug='n-novgorod';
-      const foreign=orders.find(o=>o.backendId==='demo-account-order');
+      const foreign=orders.find(o=>o.backendId==='foreign-order');
+      foreign.rawStatus='created'; foreign.managementVisible=false;
+      if (canIssueDigitalOrder(foreign)) throw new Error('Unmanaged foreign order can be fulfilled');
+      foreign.managementVisible=true;
       foreign.rawStatus='reserved'; foreign.items[0].fulfillmentType='warehouse';
       foreign.items[0].recipientField=null; foreign.items[0].recipientValue='';
       state.orderStatusFilter='fulfillment_assign'; renderOrders();
     }""")
     assert page.locator("#ordersTable").is_visible()
-    assert page.locator('#ordersTable [data-open-order="demo-account-order"]').count() > 0
+    assert page.locator('#ordersTable [data-open-order="foreign-order"]').count() > 0
     assert page.evaluate("otherCityOrdersForStage('assign').length") == 1
     context.close()

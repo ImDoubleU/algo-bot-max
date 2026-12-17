@@ -33,6 +33,8 @@ install -m 0644 deploy/systemd/algo-max-bank.service /etc/systemd/system/algo-ma
 install -m 0644 deploy/systemd/algo-max-bank.timer /etc/systemd/system/algo-max-bank.timer
 install -m 0644 deploy/systemd/algo-max-webhook-check.service /etc/systemd/system/algo-max-webhook-check.service
 install -m 0644 deploy/systemd/algo-max-webhook-check.timer /etc/systemd/system/algo-max-webhook-check.timer
+install -m 0644 deploy/systemd/algo-max-webhook-alert.service /etc/systemd/system/algo-max-webhook-alert.service
+install -D -m 0755 deploy/scripts/send_webhook_alert.py /usr/local/libexec/algo-max/webhook-alert.py
 install -m 0755 deploy/scripts/backup_postgres.sh /usr/local/sbin/algo-max-backup
 sed "s/bot\.example\.ru/$domain/g" deploy/nginx/algo-max.conf > /etc/nginx/sites-available/algo-max
 if [[ ! -f "$env_file" ]]; then

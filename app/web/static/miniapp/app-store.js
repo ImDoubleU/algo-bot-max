@@ -1069,8 +1069,15 @@ function orderIsDigital(order) {
   );
 }
 
+function canManageDigitalOrder(order) {
+  return state.role === "admin" &&
+    !isTeacherOrderView() &&
+    ["superadmin", "partner_director", "admin"].includes(primaryStaffRole()) &&
+    (!orderIsFromOtherTenant(order) || order.managementVisible);
+}
+
 function canIssueDigitalOrder(order) {
-  return !orderIsFromOtherTenant(order) && !isTeacherOrderView() && ["superadmin", "partner_director", "admin"].includes(primaryStaffRole()) &&
+  return canManageDigitalOrder(order) &&
     ["created", "problem"].includes(order.rawStatus) &&
     order.items?.length > 0 &&
     order.items.every((item) => item.fulfillmentType === "digital_manual");
@@ -1278,10 +1285,12 @@ function orderIsFromOtherTenant(order) {
 }
 
 function orderActionDescriptors(order) {
-  if (orderIsFromOtherTenant(order)) return [{action: "open", label: "Открыть заказ", icon: "eye"}];
+  const otherTenant = orderIsFromOtherTenant(order);
   const descriptors = [];
   if (canIssueDigitalOrder(order)) {
     descriptors.push({ action: "open", label: orderHasAccountItems(order) ? "Выполнить заказ" : "Отправить код", icon: orderHasAccountItems(order) ? "circle-check" : "key-round" });
+  } else if (otherTenant) {
+    return [{ action: "open", label: "Открыть заказ", icon: "eye" }];
   } else if (canAssignOrderWarehouses(order)) {
     descriptors.push({ action: "open", label: "Назначить склад", icon: "warehouse" });
   } else if (canMarkOrderDelivered(order)) {
@@ -1296,7 +1305,7 @@ function orderActionDescriptors(order) {
   if (descriptors[0].action !== "open") {
     descriptors.push({ action: "open", label: "Открыть заказ", icon: "eye" });
   }
-  if (canCancelOrder(order)) {
+  if (!otherTenant && canCancelOrder(order)) {
     descriptors.push({ action: "cancel", label: "Отменить заказ", icon: "circle-x", danger: true });
   }
   return descriptors;

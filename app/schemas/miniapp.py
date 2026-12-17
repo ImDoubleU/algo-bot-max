@@ -810,7 +810,7 @@ class MiniAppOpsSummaryRead(BaseModel):
 class MiniAppAccrualCreate(BaseModel):
     max_user_id: int = Field(gt=0)
     tenant_slug: str | None = None
-    student_ids: list[UUID] = Field(min_length=1, max_length=100)
+    student_ids: list[UUID] = Field(min_length=1)
     amount: int = Field(gt=0, le=10000)
     reason: str = Field(min_length=2, max_length=240)
     custom_reason: bool = False
