@@ -174,6 +174,27 @@ async def test_upsert_crm_student_rows_updates_existing_student(db_session) -> N
     assert status_event.to_status == StudentStatus.DEPARTED.value
 
 
+@pytest.mark.parametrize("blank_id", [None, ""])
+async def test_reimport_without_crm_ids_keeps_existing_link(db_session, blank_id) -> None:
+    defaults = CrmSyncDefaults(partner_slug="partner-a", partner_name="Partner A")
+    await upsert_crm_student_rows(db_session, [row()], defaults=defaults)
+
+    await upsert_crm_student_rows(
+        db_session,
+        [row(deal_id=blank_id, uuid=blank_id, group_name="Python 2")],
+        defaults=defaults,
+    )
+
+    student = (await db_session.scalars(select(Student))).one()
+    assert student.crm_deal_id == "1357"
+    assert student.crm_uuid == "uuid-1"
+    assert student.group_name == "Python 2"
+    changed = (await db_session.scalars(
+        select(StudentHistoryEvent).where(StudentHistoryEvent.event_type == "group_changed")
+    )).one()
+    assert changed.changed_fields == ["group_name"]
+
+
 async def test_explicit_tenant_slug_is_reused_on_repeated_import(db_session) -> None:
     defaults = CrmSyncDefaults(
         partner_slug="n-novgorod",

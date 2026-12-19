@@ -1724,7 +1724,7 @@ function renderAdminPanel() {
           <input id="crmImportFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ${busy} />
           <span>Выбрать XLSX</span>
         </label>
-        <a class="secondary-action crm-import-template" href="/miniapp/import-template.xlsx" download="algo-max-students-import-template.xlsx"><i data-lucide="file-down"></i>Скачать шаблон</a>
+        <a class="secondary-action crm-import-template" href="/miniapp/import-template.xlsx?v=20261219.1" download="algo-max-students-import-template.xlsx"><i data-lucide="file-down"></i>Скачать шаблон</a>
       </div>
       ${state.crmImportFileName ? `<div class="crm-file-info"><strong>${escapeHtml(state.crmImportFileName)}</strong>
         ${state.crmImporting ? `<span role="status">${preview ? "Импортируем…" : "Проверяем файл…"}</span>` : ""}</div>` : ""}

@@ -20,13 +20,6 @@ CRM_TEMPLATE_COLUMNS: tuple[tuple[str, str, bool, str, str], ...] = (
         "1841",
     ),
     (
-        "deal_id",
-        "ID сделки amoCRM",
-        True,
-        "Числовой ID сделки ученика; используется для автоматической смены статуса",
-        "1357",
-    ),
-    (
         "last_name",
         "Фамилия ребенка",
         True,
@@ -86,7 +79,7 @@ CRM_TEMPLATE_COLUMNS: tuple[tuple[str, str, bool, str, str], ...] = (
         "contact_ids",
         "ID контакта",
         False,
-        "Contact ID родителя из amoCRM, не MAX ID",
+        "ID контакта родителя из вашей CRM",
         "30420713",
     ),
     (
@@ -97,7 +90,8 @@ CRM_TEMPLATE_COLUMNS: tuple[tuple[str, str, bool, str, str], ...] = (
         "Никина Елена Александровна",
     ),
 )
-CRM_TEMPLATE_FIELDS = frozenset(column[0] for column in CRM_TEMPLATE_COLUMNS)
+# Older copies of the template can still supply an optional deal ID.
+CRM_TEMPLATE_FIELDS = frozenset(column[0] for column in CRM_TEMPLATE_COLUMNS) | {"deal_id"}
 CRM_TEMPLATE_REQUIRED_FIELDS = frozenset(
     column[0] for column in CRM_TEMPLATE_COLUMNS if column[2]
 )
@@ -326,7 +320,7 @@ def build_crm_import_template() -> bytes:
     instruction.merge_cells("A6:D6")
     instruction["A6"] = (
         "Если переносите шаблон в Google Таблицы или другой редактор, заранее задайте "
-        "колонкам «ID ученика», «ID сделки amoCRM» и «ID контакта» формат «Обычный "
+        "колонкам «ID ученика» и «ID контакта» формат «Обычный "
         "текст». Иначе редактор может добавить .0, округлить ID или показать его в "
         "экспоненциальном виде."
     )
@@ -381,16 +375,12 @@ def build_crm_import_template() -> bytes:
         column=len(CRM_TEMPLATE_COLUMNS),
     ).column_letter
     template.auto_filter.ref = f"A1:{last_column}1"
-    template_widths = (18, 22, 24, 22, 18, 24, 38, 22, 28, 34, 20, 34)
+    template_widths = (18, 24, 22, 18, 24, 38, 22, 28, 34, 20, 34)
     for column_index, width in enumerate(template_widths, start=1):
         column_letter = template.cell(row=1, column=column_index).column_letter
         column = template.column_dimensions[column_letter]
         column.width = width
-        if CRM_TEMPLATE_COLUMNS[column_index - 1][0] in {
-            "lms_student_id",
-            "deal_id",
-            "contact_ids",
-        }:
+        if CRM_TEMPLATE_COLUMNS[column_index - 1][0] in {"lms_student_id", "contact_ids"}:
             column.number_format = "@"
 
     output = BytesIO()

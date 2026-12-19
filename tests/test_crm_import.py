@@ -140,7 +140,6 @@ def test_standard_template_ignores_other_sheets_and_columns() -> None:
     sheet = workbook[CRM_TEMPLATE_SHEET_NAME]
     values_by_field = {
         "lms_student_id": "ST-001",
-        "deal_id": "1357",
         "last_name": "\u0412\u0430\u0441\u0438\u043b\u044c\u0435\u0432\u0430",
         "first_name": "\u0410\u043b\u0438\u0441\u0430",
         "birth_date": "15.04.2015",
@@ -165,7 +164,9 @@ def test_standard_template_ignores_other_sheets_and_columns() -> None:
     assert len(rows) == 1
     assert rows[0].lms_student_id == "ST-001"
     assert rows[0].first_name == "\u0410\u043b\u0438\u0441\u0430"
-    assert rows[0].deal_id == "1357"
+    assert rows[0].deal_id is None
+    assert rows[0].contact_ids == "30420713"
+    assert rows[0].contact_names == "Васильева Елена"
     assert rows[0].birth_date == date(2015, 4, 15)
     assert rows[0].city == "Нижний Новгород"
 
@@ -175,19 +176,56 @@ def test_standard_template_formats_identifier_columns_as_text() -> None:
     sheet = workbook[CRM_TEMPLATE_SHEET_NAME]
     instruction = workbook["Инструкция"]
 
-    for column_index, (field, *_) in enumerate(CRM_TEMPLATE_COLUMNS, start=1):
-        if field in {"lms_student_id", "deal_id", "contact_ids"}:
-            column_letter = sheet.cell(row=1, column=column_index).column_letter
-            assert sheet.column_dimensions[column_letter].number_format == "@"
+    assert sheet.max_column == 11
+    assert sheet.auto_filter.ref == "A1:K1"
+    assert sheet["A1"].value == "ID ученика"
+    assert sheet["B1"].value == "Фамилия ребенка"
+    assert sheet["J1"].value == "ID контакта"
+    assert sheet["K1"].value == "Имя контакта"
+    assert sheet.column_dimensions["A"].number_format == "@"
+    assert sheet.column_dimensions["J"].number_format == "@"
+    assert all("ID сделки" not in str(cell.value) for ws in workbook for row in ws for cell in row)
 
     identifier_guidance = str(instruction["A6"].value)
     assert "Google Таблицы" in identifier_guidance
     assert "Обычный текст" in identifier_guidance
     assert "ID ученика" in identifier_guidance
-    assert "ID сделки amoCRM" in identifier_guidance
     assert "ID контакта" in identifier_guidance
 
     workbook.close()
+
+
+@pytest.mark.parametrize(
+    ("old_id", "delete_column", "expected"),
+    [("1357", False, "1357"), (None, False, None), ("1357", True, None)],
+)
+def test_previous_template_with_optional_deal_column(old_id, delete_column, expected) -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = CRM_TEMPLATE_SHEET_NAME
+    sheet.append([
+        "ID ученика", "ID сделки amoCRM", "Фамилия ребенка", "Имя ребенка",
+        "Дата рождения", "Город", "Группа", "Курс", "Площадка", "Преподаватель",
+        "ID контакта", "Имя контакта",
+    ])
+    sheet.append([
+        "001", old_id, "Иванова", "Анна", None, "Город", "Питон", "Python",
+        "Центр", "Анна Смирнова", "002", "Иванова Елена",
+    ])
+    if delete_column:
+        sheet.delete_cols(2)
+    output = BytesIO()
+    workbook.save(output)
+    workbook.close()
+
+    errors = {}
+    student, = parse_crm_students_content(output.getvalue(), row_errors=errors)
+    assert not errors
+    assert student.deal_id == expected
+    assert student.lms_student_id == "001"
+    assert student.contact_ids == "002"
+    assert student.contact_names == "Иванова Елена"
+    assert student.columns["contact_ids"] == ("J" if delete_column else "K")
 
 
 def test_standard_template_skips_empty_rows_without_trailing_cells() -> None:

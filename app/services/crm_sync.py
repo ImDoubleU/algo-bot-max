@@ -351,8 +351,6 @@ async def ensure_contact_student_link(
 
 def crm_student_values(row: CrmStudentRow) -> dict[str, str | date | None]:
     values: dict[str, str | date | None] = {
-        "crm_deal_id": row.deal_id,
-        "crm_uuid": row.uuid,
         "first_name": row.first_name,
         "last_name": row.last_name,
         "group_name": row.group_name,
@@ -360,6 +358,10 @@ def crm_student_values(row: CrmStudentRow) -> dict[str, str | date | None]:
         "venue_name": row.venue_name,
         "teacher_name": row.teacher_name,
     }
+    if row.deal_id:
+        values["crm_deal_id"] = row.deal_id
+    if row.uuid:
+        values["crm_uuid"] = row.uuid
     if row.lms_student_id:
         values["lms_student_id"] = normalize_student_code(row.lms_student_id)
     if row.birth_date is not None:
@@ -487,8 +489,10 @@ async def upsert_crm_student_rows(
             result = result.add(updated_students=result.updated_students + 1)
 
         student.venue_id = venue.id if venue else None
-        student.crm_deal_id = row.deal_id
-        student.crm_uuid = row.uuid
+        if row.deal_id:
+            student.crm_deal_id = row.deal_id
+        if row.uuid:
+            student.crm_uuid = row.uuid
         if row.lms_student_id:
             student.lms_student_id = normalize_student_code(row.lms_student_id)
         student.first_name = row.first_name
