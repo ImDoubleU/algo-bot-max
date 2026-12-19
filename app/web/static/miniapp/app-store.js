@@ -1205,7 +1205,12 @@ function orderMatchesNamedFilter(order, filter) {
   return order.rawStatus === filter;
 }
 
-function orderSearchText(order) {
+function orderMatchesSearch(order, query) {
+  if (!query) return true;
+  if (/^\d+$/.test(query)) {
+    // An ordinal like 1 must not match every order whose city code begins with 1.
+    return String(order.id) === query || Number(order.sequenceNumber || order.id) === Number(query);
+  }
   return [
     order.id,
     order.backendId,
@@ -1226,7 +1231,8 @@ function orderSearchText(order) {
   ]
     .filter(Boolean)
     .join(" ")
-    .toLowerCase();
+    .toLowerCase()
+    .includes(query);
 }
 
 function otherCityOrdersForStage(stage) {
@@ -1249,16 +1255,14 @@ function orderHistoryDate(order) {
 }
 
 function filteredOrders() {
-  const query = state.orderSearch.trim().toLowerCase();
+  const query = normalizeOrderQuery(state.orderSearch).toLowerCase();
   const fulfillmentStage = fulfillmentStageForOrderFilter();
   const sourceOrders = fulfillmentStage
     ? [...fulfillmentSnapshotOrdersForStage(fulfillmentStage), ...otherCityOrdersForStage(fulfillmentStage)]
     : ordersForCurrentRole();
-  return sourceOrders.filter((order) => {
-    if (fulfillmentStage) return !query || orderSearchText(order).includes(query);
-    if (!orderMatchesStatusFilter(order)) return false;
-    return !query || orderSearchText(order).includes(query);
-  }).sort((left, right) => (Date.parse(orderHistoryDate(right)) || 0) -
+  return sourceOrders.filter((order) =>
+    (fulfillmentStage || orderMatchesStatusFilter(order)) && orderMatchesSearch(order, query),
+  ).sort((left, right) => (Date.parse(orderHistoryDate(right)) || 0) -
     (Date.parse(orderHistoryDate(left)) || 0));
 }
 
@@ -1590,8 +1594,7 @@ function fulfillmentOrderId(order) {
 }
 
 function fulfillmentOrderMatchesSearch(order) {
-  const query = state.orderSearch.trim().toLowerCase();
-  return !query || orderSearchText(order).includes(query);
+  return orderMatchesSearch(order, normalizeOrderQuery(state.orderSearch).toLowerCase());
 }
 
 function fulfillmentAutomaticWarehouseLabel(order) {

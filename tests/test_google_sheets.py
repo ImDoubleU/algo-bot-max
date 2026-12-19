@@ -95,6 +95,7 @@ def test_upsert_order_sheet_row_appends_missing_order() -> None:
         tenant_id=uuid4(),
         student_id=uuid4(),
         order_number=42,
+        city_code="101",
         status=OrderStatus.RESERVED,
         total_astrocoins=240,
         venue_name="Союзный 45",
@@ -129,7 +130,7 @@ def test_upsert_order_sheet_row_appends_missing_order() -> None:
 
     sheet = spreadsheet.worksheet("orders")
     assert sheet.rows[0][0] == "order_number"
-    assert sheet.rows[1][0] == "42"
+    assert sheet.rows[1][0] == "1010042"
     assert sheet.rows[1][6] == "reserved"
     assert "Ручка" in sheet.rows[1][8]
 
@@ -152,7 +153,7 @@ def test_upsert_order_sheet_row_updates_existing_order() -> None:
             "teacher_name",
             "comment",
         ],
-        ["42", "", "", "", "", "", "reserved", "", "", "", "", ""],
+        ["1010042", "", "", "", "", "", "reserved", "", "", "", "", ""],
     ]
     client = GoogleSheetsClient(spreadsheet=spreadsheet)
     order = Order(
@@ -160,6 +161,7 @@ def test_upsert_order_sheet_row_updates_existing_order() -> None:
         tenant_id=uuid4(),
         student_id=uuid4(),
         order_number=42,
+        city_code="101",
         status=OrderStatus.ISSUED_TO_STUDENT,
         total_astrocoins=240,
     )
@@ -183,3 +185,12 @@ def test_upsert_order_sheet_row_updates_existing_order() -> None:
 
     assert sheet.rows[1][6] == "issued_to_student"
     assert sheet.rows[1][11] == "Выдано"
+
+    # A legacy row is re-keyed only in the matching school, even if its number was shared.
+    sheet.rows[1][0:3] = ["42", "", "another-school"]
+    sheet.rows.append(["42", "", "nizhniy-novgorod-partner-a"] + [""] * 9)
+    upsert_order_sheet_row(
+        client=client, tenant_slug="nizhniy-novgorod-partner-a",
+        order=order, student=student, account=account, items=[], comment="Выдано",
+    )
+    assert [row[0] for row in sheet.rows[1:]] == ["42", "1010042"]

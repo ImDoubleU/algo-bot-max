@@ -51,7 +51,7 @@ async function loadAuditFeed(kind, reset = false) {
     const response = await apiFetch(apiUrl(path, {
       max_user_id: apiContext.maxUserId, tenant_slug: tenant, kind: studentId ? undefined : kind,
       limit: 100, offset: feed.rows.length, snapshot_at: feed.snapshot || undefined,
-      q: filters.q || undefined, category: filters.category || undefined,
+      q: normalizeOrderQuery(filters.q) || undefined, category: filters.category || undefined,
       outcome: filters.outcome || undefined, actor_max_user_id: filters.actor || undefined,
       period_days: filters.days, date_from: filters.from || undefined, date_to: filters.to || undefined,
       all_tenants: globalHistoryEnabled(kind) && filters.allTenants ? "true" : undefined,
@@ -313,7 +313,11 @@ function auditCards(rows, full = false, {grouped = false, hideActor = false, sho
     const model = auditPeople(entry);
     const binding = !full && Boolean(entry.payload.binding_subject);
     const relatedOrder = !full && entry.category === "Заказы" && ordersForCurrentRole().find((order) =>
-      order.backendId === entry.entityId || (entry.payload.order_number && entry.tenantSlug === order.tenantSlug && String(order.id) === String(entry.payload.order_number)),
+      order.backendId === entry.entityId ||
+      (entry.payload.public_number
+        ? order.id === entry.payload.public_number
+        : entry.payload.order_number && entry.tenantSlug === order.tenantSlug &&
+          String(order.sequenceNumber || order.id) === String(entry.payload.order_number)),
     );
     const changes = binding ? [] : auditChanges(entry.payload);
     const changedFields = new Set(changes.map(([key]) => key));

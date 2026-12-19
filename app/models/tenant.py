@@ -5,11 +5,15 @@ from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Connection,
     Date,
     ForeignKey,
     Integer,
     String,
     UniqueConstraint,
+    event,
+    select,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -19,12 +23,46 @@ from app.models.enums import TenantStatus
 
 class City(TimestampMixin, Base):
     __tablename__ = "cities"
+    __table_args__ = (
+        CheckConstraint(
+            "length(order_code) = 3 AND substr(order_code, 1, 1) BETWEEN '0' AND '9' "
+            "AND substr(order_code, 2, 1) BETWEEN '0' AND '9' "
+            "AND substr(order_code, 3, 1) BETWEEN '0' AND '9'",
+            name="order_code_digits",
+        ),
+    )
+    # Assign codes one row at a time even when a flush contains several new cities.
+    __mapper_args__ = {"batch": False}
 
     id: Mapped[UUID] = uuid_pk()
     slug: Mapped[str] = mapped_column(String(80), unique=True, index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
+    order_code: Mapped[str] = mapped_column(String(3), unique=True, nullable=False)
 
     tenants = relationship("Tenant", back_populates="city")
+
+
+_CITY_ORDER_CODES = {"НИЖНИЙ НОВГОРОД": "101", "КИРОВ": "102", "БОР": "103"}
+
+
+def _city_order_code(name: str, used: set[str]) -> str:
+    canonical = _CITY_ORDER_CODES.get(" ".join(name.upper().split()))
+    if canonical and canonical not in used:
+        return canonical
+    for code in range(104, 1000):
+        if str(code) not in used:
+            return str(code)
+    raise ValueError("Свободные трёхзначные коды городов для номеров заказов закончились.")
+
+
+@event.listens_for(City, "before_insert")
+def _assign_order_code(mapper, connection: Connection, city: City) -> None:
+    if city.order_code:
+        return
+    if connection.dialect.name == "postgresql":
+        # Serialize just city creation, not ordinary checkouts, across workers.
+        connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('cities.order_code'))"))
+    city.order_code = _city_order_code(city.name, set(connection.scalars(select(City.order_code))))
 
 
 class Partner(TimestampMixin, Base):

@@ -1040,6 +1040,81 @@ async def test_admin_history_is_limited_to_selected_tenant(db_session) -> None:
     assert [entry.action for entry in amocrm.entries] == ["amocrm.students_synced"]
 
 
+async def test_city_number_resolves_old_audit_and_ledger_without_rewriting_them(db_session):
+    student = await seed_linked_student(db_session)
+    account = await grant_store_admin(db_session, tenant_id=student.tenant_id)
+    order = Order(
+        tenant_id=student.tenant_id, student_id=student.id, order_number=18,
+        status=OrderStatus.ISSUED_TO_STUDENT, total_astrocoins=120,
+    )
+    db_session.add(order)
+    await db_session.flush()
+    legacy = AuditLog(
+        tenant_id=student.tenant_id, actor_account_id=account.id, entity_type="order",
+        action="miniapp_order.created", entity_id=str(order.id), payload={"order_number": 18},
+    )
+    db_session.add(legacy)
+    await db_session.commit()
+    entries = await list_miniapp_admin_history(
+        db_session, max_user_id=account.max_user_id, tenant_slug="nizhniy-novgorod-partner-a",
+        q="№1010018",
+    )
+    assert [row.payload["public_number"] for row in entries.entries] == ["1010018"]
+    assert legacy.payload == {"order_number": 18}
+    entry = AstrocoinLedgerEntry(
+        id=uuid4(), tenant_id=student.tenant_id, student_id=student.id,
+        direction=LedgerDirection.DEBIT, category=LedgerCategory.PURCHASE,
+        idempotency_key=f"order:{order.id}:debit", reason="Покупка в магазине, заказ №18",
+        amount=120, created_at=order.created_at,
+    )
+    ledger = await miniapp_service._ledger_rows(db_session, student.tenant_id, [entry])
+    assert ledger[0].reason.endswith("№1010018")
+    assert entry.reason.endswith("№18")
+
+
+@pytest.mark.parametrize("status", [OrderStatus.ISSUED_TO_STUDENT, OrderStatus.CANCELLED])
+async def test_order_number_continues_with_empty_queue_in_each_city(db_session, status) -> None:
+    student = await seed_linked_student(db_session)
+    product, _ = await seed_product(db_session, student)
+    account = await grant_store_admin(db_session, tenant_id=student.tenant_id)
+    school = await db_session.get(Tenant, student.tenant_id)
+    other_school, other_student = await seed_second_city_student(
+        db_session, source_tenant=school, account=account,
+    )
+    for tenant, child, number in [(school, student, 18), (other_school, other_student, 91)]:
+        db_session.add(Order(
+            tenant_id=tenant.id,
+            student_id=child.id,
+            order_number=number,
+            status=status,
+            total_astrocoins=120,
+        ))
+    await db_session.commit()
+
+    summary = await get_miniapp_ops_summary(
+        db_session, max_user_id=account.max_user_id, tenant_slug=school.slug,
+    )
+    assert summary.open_orders == 0
+    result = await create_miniapp_order(
+        db_session,
+        payload=MiniAppOrderCreate(
+            max_user_id=account.max_user_id,
+            tenant_slug=school.slug,
+            student_id=student.id,
+            items=[MiniAppOrderItemCreate(product_id=product.id, quantity=1)],
+        ),
+        default_tenant_slug=school.slug,
+    )
+    assert result.order.order_number == 19
+    assert result.order.public_number == "1010019"
+    session = await miniapp_service.get_miniapp_session(
+        db_session, max_user_id=account.max_user_id, tenant_slug=school.slug,
+    )
+    saved = next(order for order in session.orders if order.id == result.order.id)
+    assert saved.order_number == 19
+    assert saved.public_number == result.order.public_number
+
+
 async def test_repeated_order_request_does_not_debit_twice(db_session) -> None:
     student = await seed_linked_student(db_session)
     product, inventory = await seed_product(db_session, student)

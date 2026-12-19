@@ -1367,7 +1367,7 @@ async function loadServerCart(studentId = state.activeStudentId, { strict = fals
       console.warn("Не удалось проверить синхронизацию корзины", error);
     }
     const serverItems = Array.isArray(result.items) ? result.items : [];
-    const recoveredOrder = result.checkout_order_number;
+    const recoveredOrder = result.checkout_public_number || result.checkout_order_number;
     if (serverItems.length === 0 && localCart.size > 0 && !serverKnown && !recoveredOrder) {
       if (!readOnly) await queueCartSync(scope);
       return;
@@ -2055,6 +2055,14 @@ function ledgerAmount(entry) {
   return `${sign}${entry.amount} AC`;
 }
 
+function publicOrderNumber(source) {
+  return String(source.public_number || source.order_number || "");
+}
+
+function normalizeOrderQuery(value) {
+  return value.trim().replace(/^(?:заказ\s*)?№\s*/i, "");
+}
+
 function normalizeOrderItems(order) {
   return (order.items || []).map((item, index) => ({
     id: String(item.id || `${order.id || order.order_number || "order"}-${index}`),
@@ -2235,7 +2243,8 @@ function applySession(session) {
   changeActiveStudent(nextStudentId, { restore: state.catalogLoaded });
 
   orders = (session.orders || []).map((order) => ({
-    id: String(order.order_number),
+    id: publicOrderNumber(order),
+    sequenceNumber: String(order.order_number),
     backendId: String(order.id),
     studentId: String(order.student_id),
     rawStatus: order.status,

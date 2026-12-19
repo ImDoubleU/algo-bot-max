@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    select,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -27,6 +28,7 @@ from app.models.enums import (
     StockMovementType,
     WarehouseType,
 )
+from app.models.tenant import City, Tenant
 
 
 class ProductCategory(TimestampMixin, Base):
@@ -201,10 +203,25 @@ class WarehouseInventory(TimestampMixin, Base):
     product = relationship("Product", back_populates="inventory_items")
 
 
+def format_order_number(city_code: str, order_number: int) -> str:
+    return f"{city_code}{order_number:04d}"
+
+
+def _order_city_code(context) -> str:
+    # Checkout supplies the locked city's code. Seeders can supply only a tenant.
+    tenant_id = context.get_current_parameters()["tenant_id"]
+    return context.connection.execute(
+        select(City.order_code)
+        .join(Tenant, Tenant.city_id == City.id)
+        .where(Tenant.id == tenant_id)
+    ).scalar_one()
+
+
 class Order(TimestampMixin, Base):
     __tablename__ = "orders"
     __table_args__ = (
         UniqueConstraint("tenant_id", "order_number", name="uq_orders_tenant_order_number"),
+        UniqueConstraint("city_code", "order_number", name="uq_orders_city_code_order_number"),
         UniqueConstraint(
             "tenant_id",
             "created_by_account_id",
@@ -219,6 +236,9 @@ class Order(TimestampMixin, Base):
     created_by_account_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("max_accounts.id"),
         index=True,
+    )
+    city_code: Mapped[str] = mapped_column(
+        String(3), ForeignKey("cities.order_code"), default=_order_city_code, nullable=False,
     )
     order_number: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[OrderStatus] = mapped_column(default=OrderStatus.CREATED, nullable=False)
@@ -235,6 +255,12 @@ class Order(TimestampMixin, Base):
         "OrderInstruction", back_populates="order", uselist=False,
         lazy="selectin", cascade="all, delete-orphan",
     )
+
+    @property
+    def public_number(self) -> str:
+        if not self.city_code:
+            return str(self.order_number)
+        return format_order_number(self.city_code, self.order_number)
 
 
 class OrderInstruction(TimestampMixin, Base):
@@ -331,7 +357,9 @@ class OrderNotification(TimestampMixin, Base):
     id: Mapped[UUID] = uuid_pk()
     order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
     order_status: Mapped[str] = mapped_column(String(32))
-    event_key: Mapped[str] = mapped_column(String(64), default="customer", server_default="customer")
+    event_key: Mapped[str] = mapped_column(
+        String(64), default="customer", server_default="customer",
+    )
     max_user_id: Mapped[int] = mapped_column(BigInteger)
     message: Mapped[str] = mapped_column(Text)
     button_label: Mapped[str] = mapped_column(String(80))

@@ -78,6 +78,8 @@ class GoogleSheetsClient:
         key_column: str,
         key_value: str,
         updates: Mapping[str, Any],
+        legacy_key: str | None = None,
+        legacy_scope: tuple[str, str] | None = None,
     ) -> int:
         sheet = self.worksheet(worksheet_name)
         headers = sheet.row_values(1)
@@ -91,6 +93,17 @@ class GoogleSheetsClient:
             if str(value).strip() == key_value:
                 row_number = index
                 break
+
+        # A previous key may be shared by multiple schools. Never update it by number alone.
+        if row_number is None and legacy_key and legacy_scope:
+            scope_column, scope_value = legacy_scope
+            if scope_column in headers and legacy_key in key_values:
+                scope_values = sheet.col_values(headers.index(scope_column) + 1)
+                keys = zip(key_values, scope_values, strict=False)
+                for index, (key, scope) in enumerate(keys, start=1):
+                    if str(key).strip() == legacy_key and str(scope).strip() == scope_value:
+                        row_number = index
+                        break
 
         if row_number is None:
             raise GoogleSheetsError(

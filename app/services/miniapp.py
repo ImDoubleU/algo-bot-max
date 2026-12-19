@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
@@ -55,6 +56,7 @@ from app.models.store import (
     Warehouse,
     WarehouseInventory,
     WarehouseTenantLink,
+    format_order_number,
 )
 from app.models.student import (
     AstrocoinLedgerEntry,
@@ -196,6 +198,7 @@ from app.services.crm_sync import (
 )
 from app.services.google_sheets import GoogleSheetsClient, GoogleSheetsError
 from app.services.max_notifications import (
+    new_order_staff_facts,
     schedule_low_digital_codes_notification,
     schedule_low_stock_notification,
     schedule_new_product_notification,
@@ -204,6 +207,7 @@ from app.services.max_notifications import (
     schedule_staff_notification,
     schedule_staff_order_notification,
 )
+from app.services.order_numbers import next_city_order_number
 from app.services.order_sheets import order_item_mapping, upsert_order_sheet_row
 from app.services.product_import import (
     ProductImportError,
@@ -294,6 +298,40 @@ def _ledger_order_id(entry: AstrocoinLedgerEntry) -> UUID | None:
         except ValueError:
             return None
     return None
+
+
+async def _ledger_rows(
+    db: AsyncSession, tenant_id: UUID, entries: Sequence[AstrocoinLedgerEntry],
+) -> list[MiniAppLedgerRead]:
+    # Only resolve legacy, numeric references on the current page. Leave ledger records intact.
+    pairs = [(entry, _ledger_order_id(entry)) for entry in entries]
+    ids = {oid for entry, oid in pairs if oid and re.search(r"№\d+$", entry.reason or "")}
+    numbers = {}
+    if ids:
+        rows = await db.execute(
+            select(Order.id, Order.city_code, Order.order_number).where(
+                Order.tenant_id == tenant_id, Order.id.in_(ids)
+            )
+        )
+        numbers = {oid: format_order_number(code, number) for oid, code, number in rows}
+    return [
+        MiniAppLedgerRead(
+            id=UUID(str(entry.id)),
+            student_id=UUID(str(entry.student_id)),
+            direction=entry.direction,
+            category=LedgerCategory(entry.category),
+            entry_type=None,
+            order_id=order_id,
+            amount=entry.amount,
+            reason=(
+                re.sub(r"№\d+$", f"№{numbers[order_id]}", entry.reason)
+                if order_id in numbers else entry.reason
+            ),
+            comment=entry.comment,
+            created_at=entry.created_at,
+        )
+        for entry, order_id in pairs
+    ]
 
 
 STORE_ADMIN_ROLES = {
@@ -934,6 +972,22 @@ async def _shop_invitation_templates_for_account(
     ]
 
 
+def _product_code_to_read(code: ProductCode) -> MiniAppProductCodeRead:
+    student = code.__dict__.get("issued_to_student")
+    item = code.__dict__.get("order_item")
+    order = item.__dict__.get("order") if item else None
+    return MiniAppProductCodeRead(
+        id=UUID(str(code.id)),
+        code=code.code,
+        status=code.status,
+        student_name=student.display_name if student else None,
+        order_number=order.order_number if order else None,
+        public_number=order.public_number if order else None,
+        issued_at=code.issued_at,
+        created_at=code.created_at,
+    )
+
+
 def _product_to_read(
     product: Product,
     *,
@@ -1002,24 +1056,7 @@ def _product_to_read(
         issued_code_count=sum(code.status == ProductCodeStatus.ISSUED for code in product_codes),
         codes=(
             [
-                MiniAppProductCodeRead(
-                    id=UUID(str(code.id)),
-                    code=code.code,
-                    status=code.status,
-                    student_name=(
-                        code.issued_to_student.display_name
-                        if code.__dict__.get("issued_to_student") is not None
-                        else None
-                    ),
-                    order_number=(
-                        code.order_item.order.order_number
-                        if code.__dict__.get("order_item") is not None
-                        and code.order_item.__dict__.get("order") is not None
-                        else None
-                    ),
-                    issued_at=code.issued_at,
-                    created_at=code.created_at,
-                )
+                _product_code_to_read(code)
                 for code in sorted(
                     product_codes,
                     key=lambda item: (item.created_at, str(item.id)),
@@ -1096,6 +1133,7 @@ def _order_to_read(
     return MiniAppOrderRead(
         id=UUID(str(order.id)),
         order_number=order.order_number,
+        public_number=order.public_number,
         student_id=UUID(str(order.student_id)),
         student_name=student.display_name,
         group_name=student.group_name,
@@ -2086,21 +2124,7 @@ async def list_miniapp_student_ledger(
             )
         ).all()
     )
-    result = [
-        MiniAppLedgerRead(
-            id=UUID(str(entry.id)),
-            student_id=UUID(str(entry.student_id)),
-            direction=entry.direction,
-            category=LedgerCategory(entry.category),
-            entry_type=None,
-            order_id=_ledger_order_id(entry),
-            amount=entry.amount,
-            reason=entry.reason,
-            comment=entry.comment,
-            created_at=entry.created_at,
-        )
-        for entry in entries
-    ]
+    result = await _ledger_rows(db, tenant.id, entries)
     bank_only_operations = list(
         (
             await db.scalars(
@@ -4323,10 +4347,10 @@ async def get_miniapp_cart(
             .order_by(StudentCartItem.created_at, StudentCartItem.id)
         )
     ).all()
-    order_number = None
+    checkout_order = None
     if checkout_key:
-        order_number = await db.scalar(
-            select(Order.order_number).where(
+        checkout_order = await db.scalar(
+            select(Order).where(
                 Order.tenant_id == tenant.id,
                 Order.student_id == student.id,
                 Order.created_by_account_id == account.id,
@@ -4335,7 +4359,8 @@ async def get_miniapp_cart(
         )
     return MiniAppCartRead(
         student_id=UUID(str(student.id)),
-        checkout_order_number=order_number,
+        checkout_order_number=checkout_order.order_number if checkout_order else None,
+        checkout_public_number=checkout_order.public_number if checkout_order else None,
         items=[
             MiniAppCartItemRead(
                 product_id=UUID(str(item.product_id)),
@@ -4738,7 +4763,7 @@ async def create_miniapp_order(
         raise MiniAppStoreError("Ученик не найден у выбранного партнера", status_code=404)
     _require_student_account_access(student, tenant)
 
-    await _require_effective_customer_access_link(
+    buyer_link = await _require_effective_customer_access_link(
         db,
         tenant_id=UUID(str(tenant.id)),
         account_id=UUID(str(account.id)),
@@ -4921,11 +4946,9 @@ async def create_miniapp_order(
             )
         order_plan.append((product, quantity, reservation_inventory, []))
 
-    last_order_number = await db.scalar(
-        select(func.max(Order.order_number)).where(Order.tenant_id == tenant.id)
-    )
-    order_number = int(last_order_number or 0) + 1
+    city_code, order_number = await next_city_order_number(db, tenant.city_id)
     order = Order(
+        city_code=city_code,
         tenant_id=tenant.id,
         student_id=student.id,
         created_by_account_id=account.id,
@@ -4999,7 +5022,7 @@ async def create_miniapp_order(
                     actor_account_id=account.id,
                     order_id=order.id,
                     from_warehouse_id=reservation_inventory.warehouse_id,
-                    comment=f"Предварительный резерв заказа №{order_number}",
+                    comment=f"Предварительный резерв заказа №{order.public_number}",
                 )
             )
         for code in selected_codes:
@@ -5064,7 +5087,7 @@ async def create_miniapp_order(
             direction=LedgerDirection.DEBIT,
             category=LedgerCategory.PURCHASE.value,
             amount=total_astrocoins,
-            reason=f"Покупка в магазине, заказ №{order_number}",
+            reason=f"Покупка в магазине, заказ №{order.public_number}",
             comment=payload.comment,
         )
     )
@@ -5093,6 +5116,7 @@ async def create_miniapp_order(
             entity_id=str(order.id),
             payload={
                 "order_number": order_number,
+                "public_number": order.public_number,
                 "student_id": str(student.id),
                 "total_astrocoins": total_astrocoins,
                 "items": [
@@ -5133,14 +5157,17 @@ async def create_miniapp_order(
         order=order,
         student=student,
         event_key="orders.issued" if is_digital_order else "orders.created",
-        title="Код выдан автоматически" if is_digital_order else "Новый заказ",
-        actor_name=account.display_name,
-        message=(
-            "Цифровой товар оплачен и выдан ученику."
-            if is_digital_order
-            else "Электронный товар оплачен. Купите код и отправьте его в карточке заказа."
-            if is_manual_digital
-            else "Заказ зарезервирован и ожидает подтверждения склада."
+        title=(
+            "Код выдан автоматически" if is_digital_order
+            else f"Новый заказ №{order.public_number}"
+        ),
+        actor_name=account.display_name if is_digital_order else None,
+        message="Цифровой товар оплачен и выдан ученику." if is_digital_order else None,
+        extra_facts=None if is_digital_order else new_order_staff_facts(
+            buyer_role=buyer_link.role,
+            buyer_name=account.display_name,
+            student_name=student.display_name,
+            items=[(item.product_name, item.quantity) for item in response_items],
         ),
     )
     await db.commit()
@@ -5338,7 +5365,7 @@ async def assign_miniapp_order_warehouses(
                         actor_account_id=account.id,
                         order_id=order.id,
                         to_warehouse_id=source_inventory.warehouse_id,
-                        comment=f"Перенос резерва заказа №{order.order_number}",
+                        comment=f"Перенос резерва заказа №{order.public_number}",
                     )
                 )
             db.add(
@@ -5349,7 +5376,7 @@ async def assign_miniapp_order_warehouses(
                     actor_account_id=account.id,
                     order_id=order.id,
                     from_warehouse_id=target_inventory.warehouse_id,
-                    comment=payload.comment or f"Склад назначен заказу №{order.order_number}",
+                    comment=payload.comment or f"Склад назначен заказу №{order.public_number}",
                 )
             )
 
@@ -5413,6 +5440,7 @@ async def assign_miniapp_order_warehouses(
             entity_id=str(order.id),
             payload={
                 "order_number": order.order_number,
+                "public_number": order.public_number,
                 "actor_role": staff_role.value,
                 "items": [
                     {
@@ -5571,6 +5599,7 @@ async def set_miniapp_order_items_picked(
                 payload={
                     "order_id": str(order.id),
                     "order_number": order.order_number,
+                    "public_number": order.public_number,
                     "product_id": str(order_item.product_id),
                     "is_picked": is_picked,
                     "actor_role": staff_role.value,
@@ -5645,6 +5674,7 @@ async def mark_miniapp_order_delivered_to_venue(
             entity_id=str(order.id),
             payload={
                 "order_number": order.order_number,
+                "public_number": order.public_number,
                 "student_id": str(order.student_id),
                 "venue_name": order.venue_name,
                 "actor_role": staff_role.value,
@@ -5775,7 +5805,7 @@ async def cancel_miniapp_order(
             direction=LedgerDirection.REVERSAL,
             category=LedgerCategory.PURCHASE.value,
             amount=order.total_astrocoins,
-            reason=f"Возврат за отмену заказа №{order.order_number}",
+            reason=f"Возврат за отмену заказа №{order.public_number}",
             comment=cancellation_reason,
         )
     )
@@ -5802,6 +5832,7 @@ async def cancel_miniapp_order(
             entity_id=str(order.id),
             payload={
                 "order_number": order.order_number,
+                "public_number": order.public_number,
                 "student_id": str(order.student_id),
                 "refund_astrocoins": order.total_astrocoins,
                 "reason": cancellation_reason,
@@ -5969,7 +6000,8 @@ async def issue_miniapp_digital_order(
     db.add(AuditLog(
         tenant_id=tenant.id, actor_account_id=account.id,
         action="miniapp_order.digital_issued", entity_type="order", entity_id=str(order.id),
-        payload={"order_number": order.order_number, "student_id": str(student.id),
+        payload={"order_number": order.order_number, "public_number": order.public_number,
+                 "student_id": str(student.id),
                  "code_count": len(all_codes), "actor_role": staff_role.value,
                  "account_item_count": len(account_items),
                  "instruction_filename": instruction_file.filename if instruction_file else None},
@@ -6060,7 +6092,7 @@ async def issue_miniapp_order(
                 actor_account_id=account.id,
                 order_id=order.id,
                 from_warehouse_id=inventory.warehouse_id,
-                comment=payload.comment or f"Выдача заказа №{order.order_number}",
+                comment=payload.comment or f"Выдача заказа №{order.public_number}",
             )
         )
 
@@ -6085,6 +6117,7 @@ async def issue_miniapp_order(
             entity_id=str(order.id),
             payload={
                 "order_number": order.order_number,
+                "public_number": order.public_number,
                 "student_id": str(order.student_id),
                 "actor_role": staff_role.value if staff_role else None,
             },
@@ -6168,6 +6201,7 @@ async def transfer_miniapp_order_to_teacher(
             entity_id=str(order.id),
             payload={
                 "order_number": order.order_number,
+                "public_number": order.public_number,
                 "student_id": str(order.student_id),
                 "actor_role": staff_role.value if staff_role else None,
             },
@@ -8626,21 +8660,7 @@ async def _ledger_for_students(
             .limit(50)
         )
     ).all()
-    result = [
-        MiniAppLedgerRead(
-            id=UUID(str(entry.id)),
-            student_id=UUID(str(entry.student_id)),
-            direction=entry.direction,
-            category=LedgerCategory(entry.category),
-            entry_type=None,
-            order_id=_ledger_order_id(entry),
-            amount=entry.amount,
-            reason=entry.reason,
-            comment=entry.comment,
-            created_at=entry.created_at,
-        )
-        for entry in entries
-    ]
+    result = await _ledger_rows(db, tenant_id, entries)
     bank_only_operations = list(
         (
             await db.scalars(

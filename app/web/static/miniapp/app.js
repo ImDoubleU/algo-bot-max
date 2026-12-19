@@ -1567,12 +1567,13 @@ async function updateOrderAction(orderId, action, cancelData = null) {
     if (!response.ok) throw new Error(await parseApiError(response));
 
     const result = await response.json();
+    const number = publicOrderNumber(result.order);
     showNotice(
       {
-        issue: `Заказ №${result.order.order_number} выдан ученику`,
-        deliver: `Заказ №${result.order.order_number} доставлен на площадку`,
-        transfer: `Учитель получил заказ №${result.order.order_number}`,
-        cancel: `Заказ №${result.order.order_number} отменен, астрокоины возвращены`,
+        issue: `Заказ №${number} выдан ученику`,
+        deliver: `Заказ №${number} доставлен на площадку`,
+        transfer: `Учитель получил заказ №${number}`,
+        cancel: `Заказ №${number} отменен, астрокоины возвращены`,
       }[action],
     );
     await refreshOrderAndInventoryState();
@@ -2690,16 +2691,17 @@ async function placeOrder() {
       savePreferences();
     }
     if (showBuyerOrders) setView("orders");
+    const number = publicOrderNumber(result.order);
     showNotice(
       !showBuyerOrders && state.activeStudentId !== student.id
-        ? `Заказ №${result.order.order_number} оформлен для ${student.name}`
+        ? `Заказ №${number} оформлен для ${student.name}`
         : isDigitalOrder
-        ? `Покупка готова. Откройте заказ №${result.order.order_number}, чтобы посмотреть и скопировать код.`
+        ? `Покупка готова. Откройте заказ №${number}, чтобы посмотреть и скопировать код.`
         : result.items.every((item) => item.fulfillment_type === "digital_manual")
         ? result.items.some((item) => item.recipient_field)
-          ? `Заказ №${result.order.order_number} оформлен. Ожидается выполнение сотрудником.`
-          : `Заказ №${result.order.order_number} оформлен. Ожидается отправка кода сотрудником.`
-        : `Заказ №${result.order.order_number} оформлен и зарезервирован`,
+          ? `Заказ №${number} оформлен. Ожидается выполнение сотрудником.`
+          : `Заказ №${number} оформлен. Ожидается отправка кода сотрудником.`
+        : `Заказ №${number} оформлен и зарезервирован`,
     );
     renderAll();
   } catch (error) {

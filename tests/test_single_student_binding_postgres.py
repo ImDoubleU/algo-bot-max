@@ -102,6 +102,7 @@ async def test_concurrent_checkouts_preserve_wallet_and_stock(postgres_sessions,
             student_id=student.id, checkout_key=order.client_request_id,
         )
         assert receipt.checkout_order_number == successful[0].order.order_number
+        assert receipt.checkout_public_number == successful[0].order.public_number
         assert len((await db.scalars(select(AstrocoinLedgerEntry))).all()) == 1
         assert len((await db.scalars(select(OrderNotification))).all()) == 1
         balance = await db.scalar(select(Wallet.balance).where(Wallet.student_id == student.id))

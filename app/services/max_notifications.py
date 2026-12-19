@@ -17,7 +17,7 @@ from app.bot.max_client import MaxApiClient
 from app.core.config import get_settings, is_placeholder
 from app.models.account import MaxAccount
 from app.models.audit import AuditLog
-from app.models.enums import OrderStatus, StudentAccessStatus
+from app.models.enums import OrderStatus, StudentAccessRole, StudentAccessStatus
 from app.models.store import Order, OrderNotification, Product, WarehouseInventory
 from app.models.student import Student, StudentAccessLink
 from app.models.tenant import Tenant
@@ -68,11 +68,11 @@ def _order_message(
         item.recipient_field for item in order.__dict__.get("items", [])
     )
     title = (
-        f"Заказ №{order.order_number} выполнен"
+        f"Заказ №{order.public_number} выполнен"
         if is_account_delivery else
-        f"Заказ №{order.order_number}: цифровой товар готов"
+        f"Заказ №{order.public_number}: цифровой товар готов"
         if is_digital_delivery
-        else f"Заказ №{order.order_number}: {_order_status_text(order.status)}"
+        else f"Заказ №{order.public_number}: {_order_status_text(order.status)}"
     )
     message = None
     if order.status == OrderStatus.CREATED:
@@ -259,6 +259,33 @@ async def schedule_staff_notification(
     )
 
 
+def new_order_staff_facts(
+    *,
+    buyer_role: StudentAccessRole,
+    buyer_name: str | None,
+    student_name: str,
+    items: list[tuple[str, int]],
+) -> list[tuple[str, str]]:
+    student_name = " ".join(student_name.split())
+    if buyer_role == StudentAccessRole.PARENT:
+        parent = " ".join((buyer_name or "").split())
+        recipient = f"ученик — {student_name}"
+        buyer = ("Заказал (родитель)", f"{parent}, {recipient}" if parent else recipient)
+    else:
+        buyer = ("Заказал (ученик)", student_name)
+
+    # Leave space for both names and quantities even with 20 long product names.
+    name_limit = 3300 // len(items)
+    products = []
+    for name, quantity in items:
+        name = " ".join(name.split())
+        if len(name) > name_limit:
+            name = name[:name_limit - 1] + "…"
+        products.append(f"{name} × {quantity}" if quantity > 1 else name)
+    label = "Товар" if len(items) == 1 and items[0][1] == 1 else "Товары"
+    return [buyer, (label, ", ".join(products))]
+
+
 async def schedule_staff_order_notification(
     db: AsyncSession,
     *,
@@ -272,13 +299,15 @@ async def schedule_staff_order_notification(
     extra_facts: list[tuple[str, str]] | None = None,
     exclude_user_id: int | None = None,
 ) -> None:
-    facts = [
-        ("Заказ", f"№{order.order_number}"),
-        ("Ученик", student.display_name),
-        ("Сумма", f"{order.total_astrocoins} AC"),
-    ]
-    if actor_name:
-        facts.append(("Изменил", actor_name))
+    facts = []
+    if event_key != "orders.created":
+        facts = [
+            ("Заказ", f"№{order.public_number}"),
+            ("Ученик", student.display_name),
+            ("Сумма", f"{order.total_astrocoins} AC"),
+        ]
+        if actor_name:
+            facts.append(("Изменил", actor_name))
     if extra_facts:
         facts.extend(extra_facts)
     if event_key not in {"orders.insufficient_stock", "orders.problem"}:
@@ -526,7 +555,8 @@ async def deliver_next_order_notification(
     db.add(AuditLog(
         tenant_id=tenant.id, action=f"order_notification.{outcome}", entity_type="order",
         entity_id=str(order.id), payload={
-            "order_number": order.order_number, "student_id": str(student.id),
+            "order_number": order.order_number,
+            "public_number": order.public_number, "student_id": str(student.id),
             "status": notice.order_status, "attempts": notice.attempts,
             "notification_event": notice.event_key, "outcome": "error" if outcome == "failed" else "success",
             "recipient_max_id": notice.max_user_id, "last_error": notice.last_error,

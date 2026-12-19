@@ -34,6 +34,7 @@ from app.models.store import (
 )
 from app.models.student import AstrocoinLedgerEntry, Student, StudentHistoryEvent, Wallet
 from app.models.tenant import Tenant
+from app.services.order_numbers import next_city_order_number
 from app.services.warehouse import available_for_reservation, reserve_inventory
 
 DEFAULT_RUN_ID = "DEMO-ORDERS-20260819"
@@ -312,12 +313,7 @@ async def seed_demo_orders(
 
         await db.flush()
 
-        last_order_number = int(
-            await db.scalar(
-                select(func.max(Order.order_number)).where(Order.tenant_id == tenant.id)
-            )
-            or 0
-        )
+        city_code, first_number = await next_city_order_number(db, tenant.city_id)
         statuses: Counter[str] = Counter()
         venue_names: set[str] = set()
         teacher_names: set[str] = set()
@@ -358,7 +354,7 @@ async def seed_demo_orders(
                 )
 
             reserve_inventory(inventory, 1)
-            order_number = last_order_number + index
+            order_number = first_number + index - 1
             mode = (index - 1) % 4
             warehouse_confirmed = mode > 0
             status = (
@@ -374,6 +370,7 @@ async def seed_demo_orders(
                 student_id=student.id,
                 created_by_account_id=None,
                 order_number=order_number,
+                city_code=city_code,
                 status=status,
                 total_astrocoins=product.price_astrocoins,
                 teacher_name=student.teacher_name,
@@ -414,7 +411,7 @@ async def seed_demo_orders(
                     actor_account_id=None,
                     movement_type=StockMovementType.RESERVE,
                     quantity=1,
-                    comment=f"{marker}: резерв заказа №{order_number}",
+                    comment=f"{marker}: резерв заказа №{order.public_number}",
                     created_at=created_at,
                     updated_at=created_at,
                 )
@@ -493,7 +490,7 @@ async def seed_demo_orders(
                     direction=LedgerDirection.DEBIT,
                     category=LedgerCategory.PURCHASE.value,
                     amount=product.price_astrocoins,
-                    reason=f"Покупка в магазине, заказ №{order_number}",
+                    reason=f"Покупка в магазине, заказ №{order.public_number}",
                     comment=marker,
                     created_at=created_at,
                     updated_at=created_at,

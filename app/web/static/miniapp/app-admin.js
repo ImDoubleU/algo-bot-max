@@ -1136,7 +1136,8 @@ function adminHistoryFacts(entry) {
   } else {
     add("Файл", payload.filename);
     add("Товар", payload.name || payload.sku);
-    add("Заказ", payload.order_number ? `№${payload.order_number}` : "");
+    const number = publicOrderNumber(payload);
+    add("Заказ", number ? `№${number}` : "");
     add("Создано", payload.created_students ?? payload.created_products);
     add("Обновлено", payload.updated_students ?? payload.updated_products);
     add("Количество", payload.quantity ?? payload.credited_students);
@@ -1149,7 +1150,7 @@ function adminHistoryFacts(entry) {
 function renderAdminHistory() {
   const panel = qs("#adminPanel");
   if (!panel) return;
-  const query = state.adminEntitySearch.trim().toLowerCase();
+  const query = normalizeOrderQuery(state.adminEntitySearch).toLowerCase();
   const entries = state.adminHistory.filter((entry) => {
     const isAmoCrmEvent = entry.action.startsWith("amocrm.");
     if (isAmoCrmEvent) return false;
@@ -1598,7 +1599,10 @@ function renderAdminPanel() {
                 Array.isArray(editing?.codes) && editing.codes.length
                   ? `<details class="product-code-history"><summary>История кодов (${editing.codes.length})</summary><div>${editing.codes
                       .map(
-                        (code) => `<div><code>${escapeHtml(code.code)}</code><span class="status-badge ${code.status === "available" ? "ok" : code.status === "issued" ? "info" : "danger"}">${code.status === "available" ? "Доступен" : code.status === "issued" ? "Выдан" : "Отключен"}</span>${code.student_name ? `<small>${escapeHtml(code.student_name)}</small>` : ""}${code.order_number ? `<small>Заказ №${Number(code.order_number)}</small>` : ""}${code.issued_at ? `<small>${escapeHtml(new Date(code.issued_at).toLocaleString("ru-RU"))}</small>` : ""}</div>`,
+                        (code) => {
+                          const number = publicOrderNumber(code);
+                          return `<div><code>${escapeHtml(code.code)}</code><span class="status-badge ${code.status === "available" ? "ok" : code.status === "issued" ? "info" : "danger"}">${code.status === "available" ? "Доступен" : code.status === "issued" ? "Выдан" : "Отключен"}</span>${code.student_name ? `<small>${escapeHtml(code.student_name)}</small>` : ""}${number ? `<small>Заказ №${escapeHtml(number)}</small>` : ""}${code.issued_at ? `<small>${escapeHtml(new Date(code.issued_at).toLocaleString("ru-RU"))}</small>` : ""}</div>`;
+                        },
                       )
                       .join("")}</div></details>`
                   : ""

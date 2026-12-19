@@ -52,6 +52,11 @@ async def test_orders_span_managed_cities_but_other_sections_do_not(
     expected = receipts if superadmin else receipts[:2]
     assert {order.id for order in session.orders} == {order.id for order in expected}
     assert all(order.management_visible for order in session.orders)
+    assert len({order.public_number for order in session.orders}) == len(expected)
+    assert all(
+        order.public_number.isdecimal() and order.public_number.endswith("0001")
+        for order in session.orders
+    )
     assert {order.tenant_slug for order in session.orders} == {
         school.slug for school in (schools if superadmin else schools[:2])
     }

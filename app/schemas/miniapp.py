@@ -478,6 +478,7 @@ class MiniAppProductCodeRead(BaseModel):
     code: str
     status: ProductCodeStatus
     order_number: int | None = None
+    public_number: str | None = None
     student_name: str | None = None
     issued_at: datetime | None = None
     created_at: datetime
@@ -644,6 +645,7 @@ class MiniAppCartRead(BaseModel):
     student_id: UUID
     items: list[MiniAppCartItemRead] = Field(default_factory=list)
     checkout_order_number: int | None = None
+    checkout_public_number: str | None = None
 
 
 class MiniAppOrderItemRead(BaseModel):
@@ -680,6 +682,7 @@ class MiniAppOrderInstructionRead(BaseModel):
 class MiniAppOrderRead(BaseModel):
     id: UUID
     order_number: int
+    public_number: str
     student_id: UUID
     student_name: str
     teacher_visible: bool = False

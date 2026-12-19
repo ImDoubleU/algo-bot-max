@@ -6,12 +6,14 @@ from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import String, and_, case, cast, func, or_, select
+from sqlalchemy.orm import joinedload
 
 from app.models.account import MaxAccount
 from app.models.audit import AuditLog
 from app.models.enums import StaffRole
+from app.models.store import format_order_number
 from app.models.student import Contact, ContactStudentLink, Student
-from app.models.tenant import Tenant
+from app.models.tenant import City, Tenant
 from app.schemas.miniapp import MiniAppAdminHistoryEntryRead, MiniAppAdminHistoryRead
 from app.services.access import hash_contact_id
 
@@ -392,6 +394,16 @@ async def history_page(
         from app.services.miniapp import AUDIT_ACTION_COPY
 
         text = q.strip().lower()
+        public = re.fullmatch(r"№?\s*([1-9][0-9]{2})([0-9]{4,10})", q.strip())
+        reference_conditions = []
+        if public:
+            code, number = public.groups()
+            reference_conditions.append(and_(
+                AuditLog.tenant_id.in_(
+                    select(Tenant.id).join(City).where(City.order_code == code)
+                ),
+                cast(AuditLog.payload["order_number"].as_string(), String) == str(int(number)),
+            ))
         matching = [
             action
             for action, (title, cat) in {**AUDIT_ACTION_COPY, **EXTRA_COPY}.items()
@@ -419,6 +431,7 @@ async def history_page(
                 func.lower(cast(AuditLog.payload, String)).contains(text, autoescape=True),
                 AuditLog.action.in_(matching),
                 *people_conditions,
+                *reference_conditions,
             )
         )
     if category:
@@ -485,6 +498,7 @@ async def history_page(
         )
     stmt = (
         select(AuditLog, MaxAccount, Tenant)
+        .options(joinedload(Tenant.city))
         .outerjoin(
             MaxAccount,
             MaxAccount.id == AuditLog.actor_account_id,
@@ -537,6 +551,11 @@ async def history_page(
     entries = []
     for audit, actor, event_tenant in rows:
         payload = safe_payload(dict(audit.payload or {}))
+        ordinal = str(payload.get("order_number", ""))
+        if event_tenant and ordinal.isdecimal() and not payload.get("public_number"):
+            payload["public_number"] = format_order_number(
+                event_tenant.city.order_code, int(ordinal)
+            )
         context = people[audit.id]
         payload["actor_role"] = context["actor_role"]
         payload["students"] = context["students"]

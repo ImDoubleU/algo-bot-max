@@ -82,6 +82,7 @@ def _order_case(
 ) -> NotificationCase:
     order = Order(
         order_number=99001,
+        city_code="101",
         status=status,
         total_astrocoins=350,
         cancellation_reason=cancellation_reason,

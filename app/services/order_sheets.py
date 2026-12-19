@@ -66,7 +66,7 @@ def order_sheet_row(
     comment: str | None = None,
 ) -> dict[str, Any]:
     return {
-        "order_number": str(order.order_number),
+        "order_number": order.public_number,
         "created_at": _created_at_value(order),
         "tenant_slug": tenant_slug,
         "max_user_id": account.max_user_id,
@@ -103,7 +103,9 @@ def upsert_order_sheet_row(
         client.update_row_by_key(
             worksheet_name=ORDERS_WORKSHEET,
             key_column="order_number",
-            key_value=str(order.order_number),
+            key_value=order.public_number,
+            legacy_key=str(order.order_number),
+            legacy_scope=("tenant_slug", tenant_slug),
             updates=row,
         )
     except GoogleSheetsError as exc:
