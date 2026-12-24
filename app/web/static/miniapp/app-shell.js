@@ -1183,7 +1183,10 @@ function renderStatus() {
   };
 
   state.balance = student?.balance || 0;
-  qs("#profileTitle").textContent = labels[state.role] || "Профиль";
+  const storeName = state.view === "store" && !isStaff
+    ? (state.role === "student" ? student?.name : accountName)
+    : "";
+  qs("#profileTitle").textContent = storeName || labels[state.role] || "Профиль";
   const contextLabel = qs("#studentContextLabel");
   if (contextLabel) {
     contextLabel.textContent = {
@@ -1196,15 +1199,6 @@ function renderStatus() {
   qsa('.nav-button[data-view="wallet"] span:not([aria-hidden])').forEach((walletNavLabel) => {
     walletNavLabel.textContent = navigationLabel("wallet");
   });
-  const storeAudience = qs("#storeAudience");
-  if (storeAudience) {
-    storeAudience.textContent = isStaff
-      ? ""
-      : student
-        ? `${student.name} · ${state.balance} AC доступно`
-        : "Выберите ученика, чтобы оформить заказ";
-  }
-
   const nameParts = student?.name?.trim().split(/\s+/).filter(Boolean) || [];
   const firstName = student?.firstName || (nameParts.length > 1 ? nameParts[1] : nameParts[0] || "");
   const welcome = studentWelcome(firstName);

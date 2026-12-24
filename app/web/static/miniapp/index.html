@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#171326" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%235a2078'/%3E%3Ctext x='32' y='45' text-anchor='middle' font-family='Arial' font-size='42' font-weight='700' fill='white'%3EA%3C/text%3E%3C/svg%3E" />
     <title>Алгоритмика MAX</title>
-    <link rel="stylesheet" href="/miniapp/static/styles.css?v=20261223.2" />
+    <link rel="stylesheet" href="/miniapp/static/styles.css?v=20261224.2" />
     <link rel="stylesheet" href="/miniapp/static/student-profile.css?v=20261223.5" />
     <link rel="stylesheet" href="/miniapp/static/feedback-preview.css?v=20261223.3" />
     <link rel="stylesheet" href="/miniapp/static/feedback-schedule.css?v=20261223.2" />
@@ -139,7 +139,7 @@
               </div>
               <span id="lastSyncTime" class="status-balance-caption sync-time">Загрузка данных</span>
             </div>
-            <button id="refreshDataButton" class="secondary-action global-refresh-button" type="button" title="Загрузить актуальные данные">
+            <button id="refreshDataButton" class="secondary-action global-refresh-button" type="button" aria-label="Обновить данные" title="Загрузить актуальные данные">
               <i data-lucide="refresh-cw"></i>
               <span>Обновить</span>
             </button>
@@ -257,35 +257,23 @@
 
           </section>
 
-          <section id="storeView" class="view" data-view-panel="store">
+          <section id="storeView" class="view" data-view-panel="store" aria-label="Магазин">
             <section id="pizzaCollections" aria-label="Групповые сборы" hidden></section>
-            <div class="store-heading">
-              <div class="store-heading-copy">
-                <p class="eyebrow">Магазин Algo MAX</p>
-                <h2>Выбери свою награду</h2>
-                <p id="storeAudience">Доступные товары и твой баланс AC</p>
-              </div>
-              <div class="store-controls">
-                <label class="store-search">
-                  <i data-lucide="search"></i>
-                  <span class="visually-hidden">Поиск товаров</span>
-                  <input id="productSearch" type="search" placeholder="Найти товар" />
-                  <button id="clearProductSearch" class="search-clear" type="button" title="Очистить поиск" aria-label="Очистить поиск" hidden>
-                    <i data-lucide="x"></i>
-                  </button>
-                </label>
-              </div>
-            </div>
-
             <div class="store-filter-row">
-              <div class="store-category-label">Категории</div>
-              <div class="category-scroll-shell">
-                <div id="categoryChips" class="category-chips" aria-label="Категории товаров"></div>
+              <div id="categoryChips" class="category-chips" role="group" aria-label="Категории товаров"></div>
+              <div class="store-search" role="search">
+                <i data-lucide="search" aria-hidden="true"></i>
+                <input id="productSearch" type="search" aria-label="Поиск товаров" placeholder="Найти товар" />
+                <button id="clearProductSearch" class="search-clear" type="button" title="Очистить поиск" aria-label="Очистить поиск" hidden>
+                  <i data-lucide="x"></i>
+                </button>
+                <div id="recentProductSearches" class="recent-searches" hidden></div>
               </div>
-              <button id="mobileStoreFiltersButton" class="secondary-action mobile-filter-button" type="button" aria-expanded="false">
+              <button id="mobileStoreFiltersButton" class="secondary-action mobile-filter-button" type="button" aria-label="Фильтры" aria-controls="storeFilterActions" aria-expanded="false">
                 <i data-lucide="sliders-horizontal"></i><span>Фильтры</span><b id="storeFilterCount" hidden>0</b>
               </button>
-              <div class="store-filter-actions">
+              <button id="storeFilterBackdrop" class="store-filter-backdrop" type="button" aria-label="Закрыть фильтры" hidden></button>
+              <div class="store-filter-actions" id="storeFilterActions">
                 <div class="store-mobile-filter-head">
                   <strong>Фильтры магазина</strong>
                   <button id="closeStoreFiltersButton" class="icon-button" type="button" title="Закрыть" aria-label="Закрыть фильтры"><i data-lucide="x"></i></button>
@@ -297,7 +285,6 @@
                   <summary class="store-sort-filter" aria-label="Сортировка товаров">
                     <i data-lucide="arrow-up-down" aria-hidden="true"></i>
                     <span class="store-sort-copy">
-                      <span class="store-sort-caption">Сортировка</span>
                       <strong id="productSortLabel">Сначала популярные</strong>
                     </span>
                     <i class="store-sort-chevron" data-lucide="chevron-down" aria-hidden="true"></i>
@@ -325,10 +312,7 @@
                 </button>
               </div>
             </div>
-            <div id="recentProductSearches" class="recent-searches" hidden></div>
-            <div class="catalog-meta">
-              <span id="catalogResultCount">0 товаров</span>
-            </div>
+            <span id="catalogResultCount" class="visually-hidden" role="status"></span>
             <div id="productGrid" class="product-grid">
               <div class="initial-skeleton initial-skeleton-cards" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
             </div>
@@ -426,7 +410,6 @@
                 <h2>Отчет по начислениям</h2>
               </div>
             </div>
-            <button id="storeFilterBackdrop" class="store-filter-backdrop" type="button" aria-label="Закрыть фильтры" hidden></button>
             <div class="report-toolbar">
               <div class="report-periods" role="group" aria-label="Быстрый выбор периода">
                 <button type="button" data-report-period="today">Сегодня</button>
@@ -1314,7 +1297,7 @@
     <script src="https://st.max.ru/js/max-web-app.js"></script>
     <script src="/miniapp/static/assets/lucide.min.js?v=0.45.0"></script>
     <script src="/miniapp/static/app-core.js?rev=20261223.4"></script>
-    <script src="/miniapp/static/app-shell.js?rev=20261223.4"></script>
+    <script src="/miniapp/static/app-shell.js?rev=20261224.2"></script>
     <script src="/miniapp/static/app-store.js?v=20261223.4"></script>
     <script src="/miniapp/static/app-admin.js?v=20261223.5"></script>
     <script src="/miniapp/static/app-connections-export.js?v=0.92.6"></script>
