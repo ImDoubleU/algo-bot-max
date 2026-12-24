@@ -255,6 +255,8 @@
 }
 @media (max-width:500px) {
   .student-profile-page { --sp-pad:12px; }
+  .sp-person { grid-template-columns:auto minmax(0,1fr) auto; }
+  .sp-person small { grid-column:2/-1; justify-self:start; }
   .student-profile-form .student-profile-fields { grid-template-columns:minmax(0,1fr); gap:12px; }
   .sp-ids summary { padding:10px; font-size:13px; }
   .sp-ids .student-profile-fields { padding:4px 10px 12px; }
