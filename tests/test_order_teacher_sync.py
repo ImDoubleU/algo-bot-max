@@ -46,12 +46,24 @@ async def test_teacher_assignment_update_repairs_all_student_orders(db_session):
         )
         for number in (13, 15, 23)
     ]
+    orders.append(
+        Order(
+            tenant_id=student.tenant_id,
+            student_id=student.id,
+            city_code="101",
+            order_number=24,
+            status=OrderStatus.CREATED,
+            total_astrocoins=100,
+        )
+    )
     db_session.add_all(orders)
     await db_session.commit()
 
     student.teacher_name = "Новый преподаватель"
     changed = await sync_orders_for_student_teacher(db_session, student=student)
     await db_session.commit()
+    for order in orders:
+        await db_session.refresh(order)
 
-    assert changed == 3
+    assert changed == 4
     assert {order.teacher_name for order in orders} == {"Новый преподаватель"}

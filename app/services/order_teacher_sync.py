@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.store import Order
@@ -31,7 +31,7 @@ async def sync_orders_for_student_teacher(
         .where(
             Order.tenant_id == student.tenant_id,
             Order.student_id == student.id,
-            Order.teacher_name != teacher_name,
+            or_(Order.teacher_name.is_(None), Order.teacher_name != teacher_name),
         )
         .values(teacher_name=teacher_name)
         .execution_options(synchronize_session="fetch")
