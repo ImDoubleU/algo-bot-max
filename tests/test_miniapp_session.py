@@ -559,7 +559,7 @@ async def test_scoped_director_sees_access_links_only_for_own_venue(db_session) 
         )
 
 
-async def test_staff_session_keeps_departed_student_with_order_visible(db_session) -> None:
+async def test_departed_students_order_follows_the_current_teacher(db_session) -> None:
     defaults = CrmSyncDefaults(partner_slug="partner-a", partner_name="Партнер A")
     await upsert_crm_student_rows(db_session, [crm_row()], defaults=defaults)
     student = await db_session.scalar(select(Student).where(Student.lms_student_id == "ST-001"))
@@ -615,12 +615,8 @@ async def test_staff_session_keeps_departed_student_with_order_visible(db_sessio
         tenant_slug="nizhniy-novgorod-partner-a",
     )
 
-    assert len(session.students) == 1
-    assert session.students[0].student_status == StudentStatus.DEPARTED
-    assert session.students[0].staff_visible is False
-    assert session.students[0].staff_order_visible is True
-    assert [item.order_number for item in session.orders] == [7]
-    assert session.orders[0].teacher_visible is True
+    assert session.students == []
+    assert session.orders == []
 
     new_teacher = MaxAccount(max_user_id=53364728, display_name="Новый Педагог")
     db_session.add(new_teacher)
@@ -639,15 +635,19 @@ async def test_staff_session_keeps_departed_student_with_order_visible(db_sessio
         max_user_id=53364728,
         tenant_slug="nizhniy-novgorod-partner-a",
     )
+    assert len(new_teacher_session.students) == 1
+    assert new_teacher_session.students[0].student_status == StudentStatus.DEPARTED
     assert new_teacher_session.students[0].staff_visible is True
-    assert new_teacher_session.students[0].staff_order_visible is False
-    assert new_teacher_session.orders == []
+    assert new_teacher_session.students[0].staff_order_visible is True
+    assert [item.order_number for item in new_teacher_session.orders] == [7]
+    assert new_teacher_session.orders[0].teacher_visible is True
+    assert new_teacher_session.orders[0].teacher_name == "Новый Педагог"
 
 
 @pytest.mark.parametrize("manager_role", [
     StaffRole.SUPERADMIN, StaffRole.ADMIN, StaffRole.PARTNER_DIRECTOR, StaffRole.CURATOR,
 ])
-async def test_combined_roles_mark_only_teachers_own_and_historical_orders(
+async def test_combined_roles_mark_only_current_teachers_orders(
     db_session, manager_role,
 ):
     rows = [crm_row(), replace(crm_row(), row_number=3, deal_id="other-deal",
@@ -672,7 +672,10 @@ async def test_combined_roles_mark_only_teachers_own_and_historical_orders(
     session = await get_miniapp_session(db_session, max_user_id=8819,
                                        tenant_slug="nizhniy-novgorod-partner-a")
     assert len(session.orders) == 3
-    assert {order.order_number for order in session.orders if order.teacher_visible} == {1, 3}
+    assert {order.order_number for order in session.orders if order.teacher_visible} == {1}
+    reassigned = next(order for order in session.orders if order.order_number == 3)
+    assert reassigned.teacher_name == "Петрова Анна"
+    assert reassigned.management_visible is True
     assert manager_role in session.staff_roles
     teacher_assignment = await db_session.scalar(select(StaffRoleAssignment).where(
         StaffRoleAssignment.account_id == account.id,

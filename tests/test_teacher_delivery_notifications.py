@@ -75,6 +75,10 @@ async def test_teacher_delivery_batches_and_retries_from_delivery_stage(db_sessi
         )
         db.add(order)
         orders.append(order)
+    # All five synthetic orders below are already picked from this warehouse.
+    inventory.available_quantity = inventory.reserved_quantity = sum(
+        item.quantity for order in orders for item in order.items
+    )
     await db.commit()
 
     class Clock(datetime):

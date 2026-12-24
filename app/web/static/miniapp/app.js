@@ -1057,6 +1057,7 @@ function renderOrderDialog(order) {
                     ${isDigitalItem && !teacherOrder ? `<strong class="order-detail-price">${Number(item.totalPrice || 0)} AC</strong>` : ""}
                   </div>
                   ${warehouseControl}
+                  ${canEditOrderItem(order, item) ? `<button type="button" class="order-edit-trigger" data-edit-order-item="${escapeHtml(item.id || item.productId)}"><i data-lucide="pencil"></i>Изменить товар</button>` : ""}
                   ${item.recipientValue ? `<div class="order-recipient"><span>${escapeHtml(recipientFieldLabel(item.recipientField))}</span><strong>${escapeHtml(item.recipientValue)}</strong><button type="button" class="subtle-action" data-copy-recipient="${escapeHtml(item.recipientValue)}" aria-label="Скопировать аккаунт"><i data-lucide="copy"></i></button></div>` : ""}
                   ${item.recipientField && order.rawStatus === "issued_to_student" ? '<div class="account-order-completed"><i data-lucide="circle-check"></i><strong>Заказ выполнен</strong></div>' : ""}
                   ${isDigitalItem ? "" : issuedCodes}
@@ -1178,7 +1179,7 @@ async function openOrderDetails(orderId, { keepTenant = false } = {}) {
 
 function closeOrderDialog() {
   const dialog = qs("#orderDialog");
-  if (dialog.hidden) return;
+  if (dialog.hidden || qs("#orderEditConfirm[aria-busy=true]")) return;
   dialog.hidden = true;
   dialog.dataset.orderId = "";
   syncDialogBodyClass();
@@ -3381,6 +3382,26 @@ document.addEventListener("click", (event) => {
     renderStudentRegistry();
   }
 
+  if ("editOrderItem" in target.dataset) {
+    openOrderItemEditor(target);
+    return;
+  }
+
+  if (target.dataset.editPick) {
+    if (state.fulfillmentSaving) return;
+    if (target.hasAttribute("aria-controls")) {
+      const options = document.getElementById(target.getAttribute("aria-controls"));
+      options.hidden = !options.hidden;
+      target.setAttribute("aria-expanded", String(!options.hidden));
+    } else {
+      const row = fulfillmentPickGroups.get(target.dataset.editPick)?.[Number(target.dataset.pickRow)];
+      if (row && canEditOrderItem(row.order, row.item)) {
+        void openOrderItemEditorForRow(row.order, row.item);
+      }
+    }
+    return;
+  }
+
   const orderViewMode = target.dataset.orderViewMode;
   if (orderViewMode && canSwitchOrderViews() && ["management", "teacher"].includes(orderViewMode)) {
     state.orderViewMode = orderViewMode;
@@ -4376,6 +4397,10 @@ async function init() {
   refreshIcons();
   document.body.classList.remove("is-booting");
   if (!apiContext.demoMode) recordLaunchStage("interface_ready");
+  if (apiContext.demoMode && state.view === "orders" && queryParam("demo_order")) {
+    const example = ordersForCurrentRole().find((row) => row.id === queryParam("demo_order"));
+    if (example) await openOrderDetails(example.id);
+  }
   if (apiContext.orderLaunch && roleViews(state.role).includes("orders")) {
     const orderId = apiContext.orderLaunch.startsWith("order_") ? apiContext.orderLaunch.slice(6) : "";
     const order = orderId && ordersForCurrentRole().find((item) => item.backendId === orderId);

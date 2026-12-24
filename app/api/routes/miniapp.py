@@ -88,6 +88,7 @@ from app.schemas.miniapp import (
     MiniAppOrderCancelCreate,
     MiniAppOrderCreate,
     MiniAppOrderCreatedRead,
+    MiniAppOrderItemEdit,
     MiniAppOrderItemPickBatchRead,
     MiniAppOrderItemPickBatchUpdate,
     MiniAppOrderWarehouseAssignmentCreate,
@@ -158,6 +159,7 @@ from app.services.miniapp import (
     create_miniapp_tenant,
     delete_miniapp_product,
     delete_miniapp_warehouse,
+    edit_miniapp_order_item,
     get_miniapp_accrual_report,
     get_miniapp_cart,
     get_miniapp_ops_summary,
@@ -2199,6 +2201,24 @@ async def miniapp_replace_cart(
             student_id=student_id,
             payload=payload,
             tenant_slug=resolved_tenant,
+        )
+    except MiniAppStoreError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/orders/{order_id}/edit-item", response_model=MiniAppOrderActionRead)
+async def miniapp_edit_order_item(
+    order_id: UUID,
+    payload: MiniAppOrderItemEdit,
+    db: DbSession,
+    identity: MiniAppIdentityDep,
+) -> MiniAppOrderActionRead:
+    tenant_slug = _authorized_tenant_slug(
+        identity, max_user_id=payload.max_user_id, tenant_slug=payload.tenant_slug,
+    )
+    try:
+        return await edit_miniapp_order_item(
+            db, order_id=order_id, payload=payload, default_tenant_slug=tenant_slug,
         )
     except MiniAppStoreError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

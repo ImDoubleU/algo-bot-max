@@ -18,7 +18,8 @@ class ReservationResult:
 
 
 def available_for_reservation(inventory: WarehouseInventory) -> int:
-    return inventory.available_quantity - inventory.reserved_quantity
+    # A stock count can reveal a shortage while other orders still hold reservations.
+    return max(0, inventory.available_quantity - inventory.reserved_quantity)
 
 
 def _warehouse_priority(inventory: WarehouseInventory, venue_id: UUID | None) -> tuple[int, str]:

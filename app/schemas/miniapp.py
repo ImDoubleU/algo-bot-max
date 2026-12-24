@@ -736,6 +736,25 @@ class MiniAppOrderActionCreate(BaseModel):
     comment: str | None = Field(default=None, max_length=500)
 
 
+class MiniAppOrderItemEdit(MiniAppOrderActionCreate):
+    order_item_id: UUID
+    action: Literal["replace", "move", "remove"]
+    quantity: int = Field(gt=0, le=20)
+    product_id: UUID | None = None
+    warehouse_id: UUID | None = None
+    reason: Literal["out_of_stock", "other"]
+    request_key: str = Field(min_length=12, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    expected_status: OrderStatus
+    expected_order_total: int = Field(ge=0)
+    expected_item_count: int = Field(gt=0)
+    expected_source_stock: int | None = Field(default=None, ge=0)
+    expected_quantity: int = Field(gt=0)
+    expected_product_id: UUID
+    expected_warehouse_id: UUID
+    expected_unit_price: int = Field(ge=0)
+    expected_new_price: int | None = Field(default=None, ge=0)
+
+
 class MiniAppDigitalOrderItemIssue(BaseModel):
     order_item_id: UUID
     codes: list[str] = Field(default_factory=list, max_length=20)

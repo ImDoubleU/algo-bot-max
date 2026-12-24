@@ -131,6 +131,7 @@ async def deliver_next_teacher_digest(
                 ),
             )
             .options(selectinload(Order.items).selectinload(OrderItem.product))
+            .execution_options(populate_existing=True)
         )
     ).all()
     teacher_name = teacher_staff_name(teacher) if teacher else None

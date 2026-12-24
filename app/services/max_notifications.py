@@ -5,7 +5,7 @@ import logging
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.keyboards import build_miniapp_url, miniapp_keyboard
@@ -22,6 +22,7 @@ from app.services.student_access_policy import student_access_window
 
 logger = logging.getLogger(__name__)
 _background_tasks: set[asyncio.Task[None]] = set()
+_CUSTOMER_EDIT = "customer.edit."
 
 
 def _order_status_text(status: OrderStatus) -> str:
@@ -464,6 +465,50 @@ async def schedule_order_notification(
     )
 
 
+async def schedule_order_edit_notification(
+    db: AsyncSession,
+    *,
+    tenant: Tenant,
+    order: Order,
+    student: Student,
+    change_id: str,
+    description: str,
+    refund: int,
+    notify_family: bool,
+) -> None:
+    if not notify_family or not order_notifications_enabled():
+        return
+
+    # The pending warehouse confirmation may still carry the old total.
+    await db.execute(
+        update(OrderNotification)
+        .where(
+            OrderNotification.order_id == order.id,
+            OrderNotification.order_status == OrderStatus.AWAITING_DELIVERY.value,
+            OrderNotification.event_key == "customer",
+            OrderNotification.processed_at.is_(None),
+        )
+        .values(processed_at=datetime.now(UTC), last_error="order_edited")
+    )
+    cancelled = order.status == OrderStatus.CANCELLED
+    title = f"Заказ №{order.public_number} " + ("отменён" if cancelled else "изменён")
+    payment = "Баланс не изменился." if cancelled else "Доплата не нужна."
+    if refund:
+        payment = f"На баланс вернули {refund} AC."
+    message = _notification_text(
+        title,
+        message=f"{description}\n{payment}",
+        facts=[("Ученик", student.display_name)],
+    )
+    # One edit per recipient, even on retries. Full cancellation consumes the usual
+    # cancellation key so that the ordinary status notice cannot duplicate it.
+    event_key = "customer" if cancelled else f"{_CUSTOMER_EDIT}{change_id}"
+    await _enqueue_order_notification(
+        db, order=order, user_ids=await _recipient_user_ids(db, tenant=tenant, student=student),
+        event_key=event_key, message=message, button_label="Открыть заказ",
+    )
+
+
 async def _enqueue_order_notification(
     db: AsyncSession, *, order: Order, user_ids: set[int], event_key: str,
     message: str, button_label: str, attachment: dict | None = None,
@@ -499,42 +544,62 @@ async def deliver_next_order_notification(
     db: AsyncSession, client: MaxApiClient, *, now: datetime | None = None,
 ) -> bool:
     now = now or datetime.now(UTC)
-    notice = await db.scalar(select(OrderNotification).where(
-        OrderNotification.processed_at.is_(None),
-        OrderNotification.next_attempt_at <= now,
-    ).order_by(OrderNotification.next_attempt_at, OrderNotification.id).limit(1).with_for_update(skip_locked=True))
+    notice = await db.scalar(
+        select(OrderNotification)
+        .where(
+            OrderNotification.processed_at.is_(None),
+            OrderNotification.next_attempt_at <= now,
+        )
+        .order_by(OrderNotification.next_attempt_at, OrderNotification.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
     if notice is None:
         return False
 
     order = await db.get(Order, notice.order_id)
     tenant = await db.get(Tenant, order.tenant_id)
     student = await db.get(Student, order.student_id)
-    if notice.event_key == "customer":
+    is_edit = notice.event_key.startswith(_CUSTOMER_EDIT)
+    if notice.event_key == "customer" or is_edit:
         recipients = await _recipient_user_ids(db, tenant=tenant, student=student)
     else:
-        recipients = await staff_notification_user_ids(db, tenant_id=tenant.id, event_key=notice.event_key)
+        recipients = await staff_notification_user_ids(
+            db, tenant_id=tenant.id, event_key=notice.event_key,
+        )
     outcome = "sent"
-    if notice.max_user_id not in recipients or order.status.value != notice.order_status:
+    # An edit is a completed action (possibly a refund), not a status snapshot.
+    if notice.max_user_id not in recipients or (
+        not is_edit and order.status.value != notice.order_status
+    ):
         outcome = "skipped"
         notice.processed_at = now
-        notice.last_error = "recipient_unavailable" if notice.max_user_id not in recipients else "order_status_changed"
+        notice.last_error = (
+            "recipient_unavailable" if notice.max_user_id not in recipients
+            else "order_status_changed"
+        )
     else:
         url = build_miniapp_url(user_id=notice.max_user_id, tenant_slug=tenant.slug, view="orders")
         attachments = miniapp_keyboard(notice.button_label, url, payload=f"order_{order.id}")
         if notice.attachment:
             attachments.insert(0, notice.attachment)
+        text = notice.message
+        if is_edit and order.status.value == notice.order_status:
+            text += f"\nСтатус: {_order_status_text(order.status)}"
         notice.attempts += 1
         try:
             await asyncio.to_thread(
-                client.send_message, text=notice.message, attachments=attachments, user_id=notice.max_user_id,
+                client.send_message, text=text, attachments=attachments, user_id=notice.max_user_id,
             )
         except Exception as error:
             notice.last_error = type(error).__name__
             if notice.attachment and notice.attempts >= 3:
-                # The full instruction remains available on the order even if MAX invalidates the upload.
+                # The instruction stays in the order if MAX invalidates the upload.
                 notice.attachment = None
             if notice.attempts < 8:
-                notice.next_attempt_at = now + timedelta(seconds=min(1800, 10 * 2 ** notice.attempts))
+                delay = min(1800, 10 * 2 ** notice.attempts)
+                notice.next_attempt_at = now + timedelta(seconds=delay)
                 await db.commit()
                 return True
             notice.processed_at = now
@@ -549,7 +614,8 @@ async def deliver_next_order_notification(
             "order_number": order.order_number,
             "public_number": order.public_number, "student_id": str(student.id),
             "status": notice.order_status, "attempts": notice.attempts,
-            "notification_event": notice.event_key, "outcome": "error" if outcome == "failed" else "success",
+            "notification_event": notice.event_key,
+            "outcome": "error" if outcome == "failed" else "success",
             "recipient_max_id": notice.max_user_id, "last_error": notice.last_error,
         },
     ))

@@ -7,7 +7,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, undefer
@@ -106,6 +106,7 @@ from app.schemas.miniapp import (
     MiniAppOrderCancelCreate,
     MiniAppOrderCreate,
     MiniAppOrderCreatedRead,
+    MiniAppOrderItemEdit,
     MiniAppOrderInstructionRead,
     MiniAppOrderItemPickBatchRead,
     MiniAppOrderItemPickBatchUpdate,
@@ -207,6 +208,7 @@ from app.services.max_notifications import (
     schedule_low_digital_codes_notification,
     schedule_low_stock_notification,
     schedule_new_product_notification,
+    schedule_order_edit_notification,
     schedule_order_notification,
     schedule_product_import_notification,
     schedule_staff_notification,
@@ -219,6 +221,7 @@ from app.services.miniapp_requests import (
     existing_order_request,
     order_quantities_and_recipients,
 )
+from app.services.order_item_changes import apply_item_change
 from app.services.order_numbers import next_city_order_number
 from app.services.order_sheets import order_item_mapping, upsert_order_sheet_row
 from app.services.order_teacher_sync import sync_orders_for_student_teacher
@@ -298,7 +301,7 @@ ACCRUAL_UNDO_WINDOW = timedelta(minutes=5)
 def _ledger_order_id(entry: AstrocoinLedgerEntry) -> UUID | None:
     prefix, _, suffix = entry.idempotency_key.partition(":")
     order_id, _, event = suffix.partition(":")
-    if prefix == "order" and event in {"debit", "refund"}:
+    if prefix == "order" and (event in {"debit", "refund"} or event.startswith("edit:")):
         try:
             return UUID(order_id)
         except ValueError:
@@ -3074,6 +3077,7 @@ AUDIT_ACTION_COPY = {
     "miniapp_order.created": ("Заказ создан", "Заказы"),
     "miniapp_order.warehouses_assigned": ("Склад заказа назначен", "Заказы"),
     "miniapp_order.item_pick_updated": ("Комплектация заказа изменена", "Заказы"),
+    "miniapp_order.item_edited": ("Изменение товара в заказе", "Заказы"),
     "miniapp_order.delivered_to_venue": ("Заказ доставлен на площадку", "Заказы"),
     "miniapp_order.cancelled": ("Заказ отменен", "Заказы"),
     "miniapp_order.issued": ("Заказ выдан", "Заказы"),
@@ -5607,6 +5611,36 @@ async def assign_miniapp_order_warehouses(
     )
 
 
+async def _check_fulfillment_stock(db: AsyncSession, items: Sequence[OrderItem]) -> None:
+    # A stock correction on a different order can leave a reservation unfulfilled.
+    required = {}
+    for item in items:
+        if item.warehouse_id and item.product.fulfillment_type == ProductFulfillmentType.WAREHOUSE:
+            key = (item.product_id, item.warehouse_id)
+            required[key] = required.get(key, 0) + item.quantity
+    if not required:
+        return
+    rows = await db.scalars(
+        select(WarehouseInventory)
+        .where(
+            tuple_(WarehouseInventory.product_id, WarehouseInventory.warehouse_id).in_(list(required))
+        )
+        .order_by(WarehouseInventory.product_id, WarehouseInventory.id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    stock = {(row.product_id, row.warehouse_id): row for row in rows}
+    for key, quantity in required.items():
+        row = stock.get(key)
+        if not row or min(row.available_quantity, row.reserved_quantity) < quantity:
+            product = next(item.product for item in items if item.product_id == key[0])
+            raise MiniAppStoreError(
+                f"На складе не хватает товара «{product.name}». "
+                "Директор или администратор может сменить склад или заменить товар.",
+                status_code=409,
+            )
+
+
 async def set_miniapp_order_items_picked(
     db: AsyncSession,
     *,
@@ -5700,6 +5734,7 @@ async def set_miniapp_order_items_picked(
             )
         pending_updates.append((order, order_item, item_update.is_picked))
 
+    await _check_fulfillment_stock(db, [item for _, item, picked in pending_updates if picked])
     picked_at = datetime.now(UTC)
     for order, order_item, is_picked in pending_updates:
         order_item.is_picked = is_picked
@@ -5768,6 +5803,7 @@ async def mark_miniapp_order_delivered_to_venue(
             status_code=409,
         )
 
+    await _check_fulfillment_stock(db, order.items)
     order.status = OrderStatus.DELIVERED_TO_VENUE
     comment = payload.comment or "Заказ доставлен на площадку"
     db.add(
@@ -5827,6 +5863,44 @@ async def mark_miniapp_order_delivered_to_venue(
         order=_order_to_read(order, student, status_history=status_history),
         balance_after=None,
     )
+
+
+async def edit_miniapp_order_item(
+    db: AsyncSession,
+    *,
+    order_id: UUID,
+    payload: MiniAppOrderItemEdit,
+    default_tenant_slug: str,
+) -> MiniAppOrderActionRead:
+    tenant, account, order, student, role = await _load_order_action_context(
+        db, order_id=order_id, payload=payload,
+        default_tenant_slug=default_tenant_slug, require_manager=True,
+    )
+    if role not in STORE_ADMIN_ROLES:
+        raise MiniAppStoreError(
+            "Изменить товар может только директор или администратор", status_code=403,
+        )
+    change = await apply_item_change(
+        db, order=order, edit=payload, actor_id=account.id, role=role,
+    )
+    if not change.replayed:
+        await schedule_order_edit_notification(
+            db, tenant=tenant, order=order, student=student, change_id=change.change_id,
+            description=change.description, refund=change.refund,
+            notify_family=payload.action != "move",
+        )
+    history = await _order_status_history_for_order(db, tenant_id=tenant.id, order_id=order.id)
+    result = MiniAppOrderActionRead(
+        order=_order_to_read(order, student, status_history=history, include_issued_codes=False),
+        balance_after=change.balance_after,
+    )
+    await db.commit()
+    if not change.replayed:
+        _sync_order_to_sheets(
+            tenant_slug=tenant.slug, order=order, student=student,
+            account=account, comment=change.description,
+        )
+    return result
 
 
 async def cancel_miniapp_order(
@@ -6183,6 +6257,12 @@ async def issue_miniapp_order(
 
     for item in order.items:
         inventory = await _inventory_for_order_item(db, item=item)
+        if inventory.available_quantity < item.quantity:
+            raise MiniAppStoreError(
+                f"На складе не хватает товара «{item.product.name}». "
+                "Обратитесь к директору или администратору для замены.",
+                status_code=409,
+            )
         try:
             issue_reserved_inventory(inventory, item.quantity)
         except WarehouseServiceError as exc:

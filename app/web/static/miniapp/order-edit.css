@@ -1,0 +1,207 @@
+.order-edit-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  margin-top: 6px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--brand-purple-soft);
+  color: var(--brand-purple);
+  font-size: 13px;
+  font-weight: 700;
+}
+.order-edit-trigger svg { width: 15px; height: 15px; }
+.order-edit-trigger:hover { color: white; background: var(--brand-purple); }
+
+.fulfillment-quick-list .fulfillment-quick-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  cursor: default;
+}
+.pick-product {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  cursor: pointer;
+  min-width: 0;
+  min-height: 40px;
+}
+.pick-product > b, .pick-edit-choices b {
+  color: var(--brand-purple-dark);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.pick-edit-trigger { margin: 0; min-height: 40px; justify-content: center; }
+.pick-edit-choices {
+  grid-column: 1 / -1;
+  border-radius: 10px;
+  background: var(--page);
+  padding: 10px;
+  font-size: 14px;
+}
+.pick-edit-choices button {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 9px;
+  width: 100%;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  text-align: left;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pick-edit-choices button:hover { border-color: var(--brand-purple); }
+.pick-edit-choices svg { width: 16px; height: 16px; color: var(--brand-purple); }
+@media (max-width: 640px) {
+  .fulfillment-quick-list .fulfillment-quick-row, .pick-product { gap: 6px; }
+  .pick-edit-trigger { width: 40px; padding: 0; }
+  .pick-edit-trigger span { display: none; }
+  .pick-product .fulfillment-quick-copy strong { white-space: normal; font-size: 13px; }
+}
+
+.order-edit,
+.order-edit section {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.order-edit h3, .order-edit p { margin: 0; overflow-wrap: anywhere; }
+.order-edit p { font-size: 14px; color: var(--muted); }
+.order-edit p.is-warning, .order-edit .order-edit-error {
+  padding: 10px 12px;
+  color: #854300;
+  background: #fff6d8;
+  border-radius: 10px;
+}
+.order-edit .order-edit-error { color: var(--danger); background: var(--brand-coral-soft); }
+
+.order-edit-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px;
+  text-align: left;
+  border: 0;
+  background: white;
+  color: var(--ink);
+  font-size: 15px;
+}
+.order-edit-row .order-detail-thumb img { object-fit: contain; background: white; }
+.order-edit-name { display: grid; overflow-wrap: anywhere; gap: 2px; }
+.order-edit-name small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.order-edit-price { white-space: nowrap; }
+.order-edit-original,
+.order-edit-after,
+#orderEditSelection button {
+  background: var(--page);
+  border-radius: 12px;
+  padding: 12px;
+}
+#orderEditSelection .order-edit-name small,
+.order-edit-after .order-edit-price { color: var(--brand-purple); font-weight: 700; }
+.order-edit-after, #orderEditSelection button { background: var(--brand-purple-soft); }
+.order-edit-discount { grid-column: 1 / -1; color: var(--brand-purple); font-size: 14px; }
+.order-edit-after::before {
+  content: "После изменения";
+  grid-column: 1 / -1;
+  color: var(--brand-purple);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.order-edit-tabs,
+.order-edit-fields,
+.order-edit-actions,
+.order-edit-totals {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.order-edit-tabs {
+  grid-template-columns: 1fr 1.4fr 1fr;
+  padding: 4px;
+  gap: 3px;
+  background: var(--page);
+  border-radius: 12px;
+}
+.order-edit-tabs button {
+  padding: 5px 4px;
+  border-radius: 9px;
+  min-height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+}
+.order-edit-tabs button[aria-pressed="true"] { color: white; background: var(--brand-purple); }
+.order-edit label {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+.order-edit select, .order-edit textarea, .order-edit input[type="search"] {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 400;
+  font-family: inherit;
+}
+.order-edit select:disabled { background: var(--page); color: var(--muted); }
+#orderEditCatalog { gap: 6px; }
+#orderEditResults {
+  max-height: 216px;
+  overflow-y: auto;
+  font-size: 14px;
+  color: var(--muted);
+}
+#orderEditResults button + button { border-top: 1px solid var(--line); }
+#orderEditResults button:hover { background: var(--brand-purple-soft); }
+#orderEditResults button:focus-visible { outline-offset: -2px; }
+#orderEditReview:focus { outline: none; }
+.order-edit-totals {
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+  font-size: 15px;
+}
+.order-edit-totals strong { text-align: right; color: var(--brand-purple); }
+.order-edit-actions { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); }
+.order-edit-actions button { min-width: 0; padding-inline: 8px; }
+.order-edit-actions button[hidden] + button { grid-column: 1 / -1; }
+
+@media (max-width: 520px) {
+  .order-dialog:has(.order-edit) { max-height: 94dvh; }
+  .order-dialog:has(.order-edit) .dialog-head,
+  .order-dialog:has(.order-edit) .order-dialog-content { padding: 14px; }
+  .order-dialog:has(.order-edit) .order-dialog-actions {
+    padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  }
+  .order-edit-row { font-size: 14px; gap: 8px; }
+  .order-edit-fields { gap: 6px; }
+  #orderEditResults { max-height: none; overflow-y: visible; }
+}
+@media (max-width: 375px) {
+  .order-edit-tabs button { font-size: 13px; }
+  .order-edit-fields { grid-template-columns: minmax(0, 1fr); }
+  .order-edit-actions button { font-size: 14px; }
+}

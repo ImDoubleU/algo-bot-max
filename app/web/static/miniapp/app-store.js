@@ -1111,6 +1111,9 @@ function electronicOrderHint(order) {
 }
 
 function orderDisplayStatus(order) {
+  if (state.role === "admin" && canPickOrderItem(order) && !orderIsDigital(order)) {
+    return orderIsFullyPicked(order) ? "Собран" : "На сборке";
+  }
   if (orderIsDigital(order)) {
     if (orderHasAccountItems(order)) {
       if (order.rawStatus === "issued_to_student") return "Заказ выполнен";
@@ -1741,6 +1744,28 @@ function fulfillmentPickingRowCompare(left, right) {
 
 const fulfillmentPickGroups = new Map();
 
+function pickGroupEditControls(product, groupKey) {
+  const choices = product.rows.filter(({ order, item }) => canEditOrderItem(order, item));
+  if (!choices.length) return "";
+  const multiple = choices.length > 1;
+  const action = multiple
+    ? `aria-expanded="false" aria-controls="${groupKey}-choices"`
+    : `data-pick-row="${product.rows.indexOf(choices[0])}"`;
+  return `<button type="button" class="order-edit-trigger pick-edit-trigger"
+      data-edit-pick="${groupKey}" ${action} ${state.fulfillmentSaving ? "disabled" : ""}
+      aria-label="Изменить товар · ${escapeHtml(product.name)}" title="Изменить товар">
+      <i data-lucide="pencil"></i><span>Изменить</span>
+    </button>
+    ${multiple ? `<div id="${groupKey}-choices" class="pick-edit-choices" hidden>
+      <strong>В каком заказе изменить товар?</strong>
+      ${choices.map((row) => `<button type="button" data-edit-pick="${groupKey}"
+          data-pick-row="${product.rows.indexOf(row)}">
+          <span>№${escapeHtml(row.order.id)} · ${escapeHtml(row.order.student)}</span>
+          <b>${Number(row.item.quantity)} шт.</b><i data-lucide="chevron-right"></i>
+        </button>`).join("")}
+    </div>` : ""}`;
+}
+
 function fulfillmentChecklistWarehouses(rows) {
   const warehouses = new Map();
   rows.forEach((row) => {
@@ -1975,14 +2000,18 @@ function renderOrderFulfillmentSummary() {
                   const groupKey = `pick-group-${pickGroupIndex++}`;
                   fulfillmentPickGroups.set(groupKey, product.rows);
                   const stateClass = product.isPicked ? "is-picked" : product.isPartial ? "is-partial" : "";
-                  return `<label class="fulfillment-quick-row ${stateClass}">
+                  const editControls = pickGroupEditControls(product, groupKey);
+                  return `<div class="fulfillment-quick-row ${stateClass}">
+                    <label class="pick-product">
                     <span class="fulfillment-pick-check" title="${product.isPicked ? "Снять отметку" : "Отметить собранным"}">
                       <input type="checkbox" data-order-pick-group="${groupKey}" data-pick-partial="${product.isPartial}" aria-label="${escapeHtml(product.name)}, ${product.quantity} шт." ${product.isPicked ? "checked" : ""} ${state.fulfillmentSaving ? "disabled" : ""} />
                       <span><i data-lucide="check"></i></span>
                     </span>
                     <span class="fulfillment-quick-copy">${fulfillmentProductThumb(product.rows[0]?.item)}<span><strong>${escapeHtml(product.name)}</strong><small><i data-lucide="package"></i>${orderCountText(product.orderCount)}</small></span></span>
                     <b>${product.quantity} шт.</b>
-                  </label>`;
+                    </label>
+                    ${editControls}
+                  </div>`;
                 }).join("")}
               </div>
             </section>`;
