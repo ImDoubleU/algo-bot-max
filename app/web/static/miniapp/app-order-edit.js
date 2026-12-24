@@ -151,9 +151,10 @@ async function openOrderItemEditor(trigger) {
       return `Вернём ${amount()} шт. в свободный остаток на складе «${originalWarehouse}».`;
     }
     const stock = sourceWarehouse ? ` (${sourceWarehouse.stock} шт.)` : "";
-    const warning = sourceWarehouse?.reserved > item.quantity
-      ? " Резервы других заказов сохранятся. Проверьте их." : "";
-    return `Обнулим весь остаток этого товара${stock} на складе «${originalWarehouse}».${warning}`;
+    if (sourceWarehouse?.reserved > item.quantity) {
+      return `Обнулим остаток на складе «${originalWarehouse}», кроме уже собранных товаров. Резервы других заказов сохранятся. Проверьте их.`;
+    }
+    return `Обнулим весь остаток этого товара${stock} на складе «${originalWarehouse}».`;
   }
 
   function updateConfirm() {

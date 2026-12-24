@@ -5614,10 +5614,13 @@ async def assign_miniapp_order_warehouses(
 async def _check_fulfillment_stock(db: AsyncSession, items: Sequence[OrderItem]) -> None:
     # A stock correction on a different order can leave a reservation unfulfilled.
     required = {}
+    needs_picking = set()
     for item in items:
         if item.warehouse_id and item.product.fulfillment_type == ProductFulfillmentType.WAREHOUSE:
             key = (item.product_id, item.warehouse_id)
             required[key] = required.get(key, 0) + item.quantity
+            if not item.is_picked:
+                needs_picking.add(key)
     if not required:
         return
     rows = await db.scalars(
@@ -5632,11 +5635,19 @@ async def _check_fulfillment_stock(db: AsyncSession, items: Sequence[OrderItem])
     stock = {(row.product_id, row.warehouse_id): row for row in rows}
     for key, quantity in required.items():
         row = stock.get(key)
-        if not row or min(row.available_quantity, row.reserved_quantity) < quantity:
+        # During a shortage the remaining physical units may already be packed.
+        if (
+            not row
+            or min(row.available_quantity, row.reserved_quantity) < quantity
+            or (key in needs_picking and row.available_quantity < row.reserved_quantity)
+        ):
             product = next(item.product for item in items if item.product_id == key[0])
+            advice = (
+                "Директор или администратор может сменить склад или заменить товар."
+                if key in needs_picking else "Проверьте остаток с учётом уже собранных заказов."
+            )
             raise MiniAppStoreError(
-                f"На складе не хватает товара «{product.name}». "
-                "Директор или администратор может сменить склад или заменить товар.",
+                f"На складе не хватает товара «{product.name}». {advice}",
                 status_code=409,
             )
 
@@ -6260,7 +6271,7 @@ async def issue_miniapp_order(
         if inventory.available_quantity < item.quantity:
             raise MiniAppStoreError(
                 f"На складе не хватает товара «{item.product.name}». "
-                "Обратитесь к директору или администратору для замены.",
+                "Попросите администратора проверить остаток с учётом собранных заказов.",
                 status_code=409,
             )
         try:

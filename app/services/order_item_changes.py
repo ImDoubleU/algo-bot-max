@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -153,7 +153,27 @@ async def _lock_inventory(
     return source, target, product
 
 
-def _change_reservations(
+async def _packed_elsewhere(db: AsyncSession, item: OrderItem) -> int:
+    # Stock is only debited at issue. Boxes already packed from a shared warehouse
+    # (including other cities) are not on the empty shelf and still need that debit.
+    return await db.scalar(
+        select(func.coalesce(func.sum(OrderItem.quantity), 0))
+        .join(Order, Order.id == OrderItem.order_id)
+        .where(
+            OrderItem.id != item.id,
+            OrderItem.product_id == item.product_id,
+            OrderItem.warehouse_id == item.warehouse_id,
+            or_(
+                (Order.status == OrderStatus.AWAITING_DELIVERY) & OrderItem.is_picked.is_(True),
+                Order.status.in_(
+                    {OrderStatus.DELIVERED_TO_VENUE, OrderStatus.TRANSFERRED_TO_TEACHER}
+                ),
+            ),
+        )
+    )
+
+
+async def _change_reservations(
     db: AsyncSession,
     *,
     item: OrderItem,
@@ -164,6 +184,11 @@ def _change_reservations(
     reason: str,
 ) -> None:
     movement = dict(actor_account_id=actor_id, order_id=item.order_id, comment=reason)
+    write_off = 0
+    if edit.reason == "out_of_stock":
+        other_reservations = source.reserved_quantity - edit.quantity
+        packed = await _packed_elsewhere(db, item) if other_reservations else 0
+        write_off = max(0, source.available_quantity - min(packed, other_reservations))
     release_reservation(source, edit.quantity)
     db.add(
         build_stock_movement(
@@ -174,18 +199,17 @@ def _change_reservations(
             **movement,
         )
     )
-    if edit.reason == "out_of_stock" and source.available_quantity:
+    if write_off:
         db.add(
             build_stock_movement(
                 inventory=source,
                 movement_type=StockMovementType.ADJUSTMENT,
-                quantity=source.available_quantity,
+                quantity=write_off,
                 from_warehouse_id=source.warehouse_id,
                 **movement,
             )
         )
-        # Other orders keep their reservations, but cannot be issued against an empty shelf.
-        source.available_quantity = 0
+        source.available_quantity -= write_off
     if available_for_reservation(source) > 5:
         source.low_stock_notified = False
     if target:
@@ -300,7 +324,7 @@ async def apply_item_change(
         raise MiniAppStoreError("Кошелёк ученика не найден", status_code=409)
 
     change_id = uuid4()
-    _change_reservations(
+    await _change_reservations(
         db, item=item, edit=edit, actor_id=actor_id, source=source, target=target, reason=reason
     )
     await _change_lines(db, order, item, edit, target, product, unit_price, refund)

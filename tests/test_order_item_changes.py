@@ -336,6 +336,56 @@ async def test_move_out_of_stock_preserves_other_reservations(db_session):
     await _check_wallet(db_session, 640)
 
 
+@pytest.mark.parametrize("stage", ["packed", "delivered", "teacher"])
+async def test_empty_shelf_preserves_other_packed_orders_but_not_new_picks(db_session, stage):
+    order, old, new, _ = await _purchase(db_session)
+
+    async def another_order():
+        extra = await store.create_miniapp_order(
+            db_session,
+            payload=schema.MiniAppOrderCreate(
+                **ACTOR,
+                student_id=order.student_id,
+                items=[schema.MiniAppOrderItemCreate(product_id=old.product_id, quantity=1)],
+            ),
+            default_tenant_slug=TENANT,
+        )
+        assigned = await store.assign_miniapp_order_warehouses(
+            db_session,
+            order_id=extra.order.id,
+            payload=schema.MiniAppOrderWarehouseAssignmentCreate(
+                **ACTOR,
+                items=[
+                    schema.MiniAppOrderWarehouseAssignmentItem(
+                        product_id=old.product_id, warehouse_id=old.warehouse_id
+                    )
+                ],
+            ),
+            default_tenant_slug=TENANT,
+        )
+        return assigned.order
+
+    packed = await another_order()
+    waiting = await another_order()
+    await _pick(db_session, packed)
+    if stage != "packed":
+        packed = await _advance(db_session, packed, store.mark_miniapp_order_delivered_to_venue)
+    if stage == "teacher":
+        packed = await _advance(db_session, packed, store.transfer_miniapp_order_to_teacher)
+    await _apply(db_session, order, _edit(order, new, reason="out_of_stock", comment=None))
+    assert await _stock(db_session, old) == (1, 2, 0)
+    assert available_for_reservation(old) == 0
+    with pytest.raises(store.MiniAppStoreError, match="не хватает товара"):
+        await _pick(db_session, waiting)
+    if stage == "packed":
+        packed = await _advance(db_session, packed, store.mark_miniapp_order_delivered_to_venue)
+    if stage != "teacher":
+        packed = await _advance(db_session, packed, store.transfer_miniapp_order_to_teacher)
+    await _advance(db_session, packed, store.issue_miniapp_order)
+    assert await _stock(db_session, old) == (0, 1, 1)
+    await _check_wallet(db_session, 600, 80)
+
+
 async def test_cannot_replace_with_an_existing_product(db_session):
     order, old, new, _ = await _purchase(db_session, both=True)
     pen = next(item for item in order.items if item.product_id == old.product_id)
