@@ -9,117 +9,243 @@
   border: 1px solid var(--fb-border); background: #fff; color: var(--ink); padding: 9px 12px; border-radius: 12px; gap: 10px;
 }
 .feedback-group-card > span:first-of-type { min-width: 0; flex: 1; }
-.feedback-group-card strong, .feedback-group-card small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.feedback-group-card small { margin-top: 3px; font-weight: 450; color: var(--fb-subtle); font-size: 12px; }
+.feedback-group-card strong {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  white-space: normal; overflow-wrap: anywhere; overflow: hidden;
+}
+.feedback-group-card small {
+  display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  margin-top: 3px; font-weight: 450; color: var(--fb-subtle); font-size: 12px;
+}
 .feedback-group-size { padding: 2px 6px; min-width: 22px; background: #f3f1f8; border-radius: 8px; text-align: center; font-size: 12px; }
 #feedbackWorkspace .feedback-group-card.is-active { background: var(--brand-purple); color: white; border-color: var(--brand-purple); }
 .feedback-group-card.is-active small { color: #f2eaff; }
 .feedback-group-card.is-active .feedback-group-size { background: #ffffff30; }
 #feedbackWorkspace :is(.feedback-group-card, .feedback-weeks button):focus-visible { outline-offset: -3px; }
 #feedbackWorkspace :is(.feedback-group-card, .feedback-weeks button):hover { border-color: #996fdb; }
-/* Schedule and group dialogs */
-.feedback-schedule-settings { scroll-margin-block-start: 4px; }
+/* Compact, editable agenda. Keep group navigation and save actions outside the scrolling list. */
+.feedback-schedule-settings {
+  --fb-nav-inset: 0px;
+  --fb-list-min: 200px;
+  min-height: calc(100dvh - var(--fb-top) - var(--fb-nav-inset) - 12px);
+  /* Account for the 84px document scroll padding, including the main header. */
+  scroll-margin-block-start: calc(var(--fb-top) - 84px);
+  grid-template-rows: auto auto 1fr;
+  gap: 12px;
+}
 .feedback-schedule-settings > .feedback-inline-actions {
-  position: sticky; top: 68px; z-index: 2; background: var(--page); padding-block: 6px;
+  position: sticky; top: var(--fb-top); z-index: 3; background: var(--page); padding: 8px 0 0;
 }
-#feedbackScheduleEditor { margin: 0; }
-.feedback-schedule-title h2 { overflow-wrap: anywhere; }
-[data-feedback-dirty] { color: #8a5700; font-size: 13px; }
-.feedback-schedule-header, #feedbackSeriesForm {
-  display: grid; grid-template-columns: minmax(0, 2fr) minmax(185px, 1fr); align-items: end; gap: 12px;
+#feedbackScheduleEditor {
+  --fb-px: 18px;
+  grid-template-rows: auto 1fr;
+  gap: 12px; padding: 12px var(--fb-px) 0;
+  border-radius: 16px;
 }
-.feedback-schedule-header.has-format, #feedbackSeriesForm { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-#feedbackScheduleForm, .feedback-repeat-dialog form { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
-#feedbackWorkspace .feedback-table-hint p { flex: 1 1 340px; font-size: 13px; }
-.feedback-schedule-table-wrap { max-height: min(460px, 48vh); overflow: auto; border: 1px solid var(--fb-border); border-radius: 12px; }
-.feedback-schedule-table { width: 100%; table-layout: fixed; border-spacing: 0; border-collapse: separate; font-size: 13px; }
-.feedback-schedule-table th { position: sticky; top: 0; z-index: 1; background: #f1eef9; color: #534866; }
-.feedback-schedule-table th, .feedback-schedule-table td { text-align: left; padding: 8px; }
-.feedback-schedule-table th:nth-child(1) { width: 88px; }
-.feedback-schedule-table th:nth-child(2) { width: 166px; }
-.feedback-schedule-table th:nth-child(4) { width: 108px; }
-.feedback-schedule-table th:nth-child(5) { width: 80px; }
-.feedback-schedule-table th:last-child { width: 58px; }
-.feedback-schedule-table :is(td,th):nth-child(5), .feedback-schedule-table td:last-child { text-align: center; }
-.feedback-schedule-table td { border-top: 1px solid #eeebf5; }
-.feedback-schedule-table tr { scroll-margin-block: 42px; }
-.feedback-schedule-table tr.is-selected { background: var(--fb-tint); }
-.feedback-schedule-table tr.is-selected td:first-child { box-shadow: inset 3px 0 var(--brand-purple); }
-.feedback-schedule-table tr.feedback-disabled-row { background: #e8e6ed; }
-#feedbackWorkspace .feedback-disabled-row :is(input:not([type=checkbox]), select) { color: #726d7b; background: #f3f2f6; }
-#feedbackWorkspace .feedback-row-enabled label { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; cursor: pointer; }
-.feedback-row-enabled span { display: none; }
-.feedback-new-material { color: var(--fb-subtle); }
-#feedbackWorkspace .feedback-schedule-table [name=topic] { margin-top: 6px; }
-#feedbackWorkspace .feedback-row-delete button { min-width: 40px; min-height: 40px; border: 0; background: transparent; color: #827990; }
-#feedbackWorkspace .feedback-row-delete button:hover { color: #aa2345; background: #ffeef3; }
-.feedback-schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
-#feedbackScheduleForm [data-feedback-undo] { margin-right: auto; }
+.feedback-schedule-heading { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.feedback-schedule-title, .feedback-series-settings { grid-area: 1 / 1; }
+.feedback-schedule-title {
+  min-height: 40px; justify-content: flex-start; z-index: 1; width: fit-content; pointer-events: none;
+}
+#feedbackScheduleEditor h2 { font-size: 20px; font-weight: 750; }
+.feedback-schedule-count {
+  padding: 3px 8px; border-radius: 8px; background: var(--fb-tint); color: var(--brand-purple);
+  font-size: 13px; font-weight: 700;
+}
 #feedbackWorkspace .feedback-series-settings summary {
-  width: 100%; justify-content: flex-start; min-height: 42px;
+  display: flex; width: fit-content; margin-left: auto; padding: 8px 10px; min-height: 40px;
+  border-radius: 10px; background: var(--fb-tint); color: var(--brand-purple);
 }
-:is(.feedback-message-settings,.feedback-series-settings) summary svg:last-child { margin-left: auto; }
-.feedback-series-settings { border-top: 1px solid var(--fb-border); padding-top: 8px; }
-.feedback-series-settings summary span { color: var(--fb-subtle); font-weight: 400; font-size: 13px; }
-#feedbackSeriesForm { margin-top: 12px; }
+#feedbackWorkspace .feedback-series-settings summary:hover, #feedbackWorkspace .feedback-jump:hover { background: #eae0ff; }
+.feedback-series-settings[open] summary svg:last-child { transform: rotate(180deg); }
+.feedback-message-settings summary svg:last-child { margin-left: auto; }
+#feedbackScheduleForm, .feedback-repeat-dialog form, #feedbackSeriesForm {
+  display: grid; gap: 12px; grid-template-columns: minmax(0,1fr);
+}
+#feedbackScheduleForm { grid-template-rows: auto auto minmax(var(--fb-list-min), 1fr) auto; }
+#feedbackScheduleForm:has(.feedback-group-members) {
+  --fb-list-min: 160px;
+  grid-template-rows: auto auto auto minmax(var(--fb-list-min), 1fr) auto;
+}
+#feedbackSeriesForm {
+  margin-top: 12px; padding: 14px; align-items: end;
+  grid-template-columns: repeat(3,minmax(0,1fr)); border-radius: 12px; background: #f7f5fc;
+}
+#feedbackSeriesForm button { grid-column: -2/-1; }
 .feedback-weekdays { display: flex; gap: 6px; min-width: 0; grid-column: 1 / -1; margin: 0; border: 0; padding: 0; }
 .feedback-weekdays legend { font-weight: 650; font-size: 13px; margin-bottom: 6px; }
-.feedback-weekdays span { min-height: 44px; width: 100%; min-width: 44px; }
+.feedback-weekdays span { min-height: 44px; width: 100%; min-width: 44px; background: white; }
 .feedback-weekdays input:checked + span { background: var(--brand-purple); color: white; }
-.feedback-series-preview { grid-column: 1 / -1; color: var(--fb-subtle); font-size: 14px; }
+.feedback-series-preview { grid-column: 1 / -2; align-self: center; color: var(--fb-subtle); font-size: 14px; }
+.feedback-schedule-header {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(180px, 1fr); align-items: end; gap: 6px 12px;
+}
+.feedback-group-members { background: #f7f5fc; border-radius: 10px; padding-inline: 12px; }
+#feedbackWorkspace .feedback-group-members summary {
+  display: flex; justify-content: flex-start; min-height: 42px; color: var(--brand-purple);
+}
+.feedback-group-members summary svg:last-child { margin-left: auto; }
+.feedback-group-members[open] summary svg:last-child { transform: rotate(180deg); }
+.feedback-group-members label { padding-bottom: 12px; }
+#feedbackScheduleEditor .feedback-schedule-header label { font-size: 13px; }
+#feedbackWorkspace #feedbackFirstHint { grid-column: 1/-1; font-size: 13px; }
+.feedback-schedule-tools { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
+.feedback-schedule-search { position: relative; }
+.feedback-schedule-search svg { position: absolute; top: calc(50% - 9px); left: 12px; color: var(--fb-subtle); }
+#feedbackWorkspace #feedbackScheduleSearch { padding-left: 38px; }
+#feedbackWorkspace .feedback-jump {
+  min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px;
+  color: var(--brand-purple); background: var(--fb-tint);
+}
+.feedback-schedule-table-wrap {
+  contain: size; min-height: var(--fb-list-min);
+  overflow: auto; scrollbar-color: #cabee4 transparent; scrollbar-width: thin;
+  border-block: 1px solid var(--fb-border); margin-inline: calc(-1 * var(--fb-px)); scroll-padding-block: 44px 12px;
+}
+.feedback-schedule-table { margin: 0; padding: 0; list-style: none; }
+.feedback-schedule-row, .feedback-schedule-columns {
+  display: grid; grid-template-columns: 52px 184px minmax(0, 1fr) 76px 40px;
+  padding: 7px var(--fb-px); align-items: center; gap: 12px;
+}
+.feedback-schedule-columns {
+  position: sticky; top: 0; z-index: 1; min-height: 34px;
+  background: #f7f6fb; font-size: 12px; font-weight: 600; color: var(--fb-subtle);
+}
+.feedback-schedule-columns span:nth-child(odd), .feedback-schedule-columns span:nth-child(2) { padding-left: 9px; }
+.feedback-schedule-columns span:first-child, .feedback-schedule-columns span:last-child { text-align: center; padding: 0; }
+.feedback-schedule-row + .feedback-schedule-row { border-top: 1px solid #eeebf5; }
+.feedback-schedule-row.is-selected { box-shadow: inset 3px 0 var(--brand-purple); background: var(--fb-tint); }
+.feedback-schedule-row.feedback-disabled-row { background: #f5f4f7; }
+#feedbackWorkspace .feedback-disabled-row :is(input:not([type=checkbox]),.feedback-material-picker) { color: #777182; }
+#feedbackWorkspace .feedback-schedule-row [name=number] {
+  padding-inline: 3px; border: 1px solid transparent; text-align: center; appearance: textfield;
+  font-weight: 700; color: var(--brand-purple); background: #f5f1fc;
+}
+.feedback-schedule-row [name=number]::-webkit-inner-spin-button { appearance: none; }
+#feedbackWorkspace .feedback-schedule-row.is-selected [name=number] { color: white; background: var(--brand-purple); }
+#feedbackWorkspace .feedback-disabled-row [name=number] { color: var(--fb-subtle); text-decoration: line-through; background: #e6e5ec; }
+#feedbackWorkspace .feedback-row-date, #feedbackWorkspace .feedback-material-picker {
+  border-radius: 10px; display: flex; gap: 6px; align-items: center; padding-inline: 8px;
+  min-height: 44px; border: 1px solid transparent; cursor: pointer;
+}
+.feedback-row-date span { color: var(--fb-subtle); text-transform: capitalize; font-size: 13px; }
+#feedbackWorkspace .feedback-row-date [name=date] {
+  flex: 1; border: none; padding: 0; min-height: 40px; background: transparent; font-variant-numeric: tabular-nums;
+}
+.feedback-row-date [name=date]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: .63; }
+.feedback-row-topic { min-width: 0; }
+#feedbackWorkspace .feedback-material-picker { position: relative; justify-content: space-between; padding-block: 6px; line-height: 1.4; }
+#feedbackWorkspace .feedback-material-picker span { overflow-wrap: anywhere; }
+#feedbackWorkspace .feedback-material-picker svg { width: 16px; height: 16px; color: var(--fb-subtle); }
+#feedbackWorkspace .feedback-material-picker select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+#feedbackWorkspace .feedback-material-picker:focus-within { outline: 2px solid #a477ee; }
+#feedbackWorkspace .feedback-schedule-row :is(.feedback-material-picker,.feedback-row-date,[name=number]:enabled):hover {
+  border-color: #cab8ee; background: white; color: var(--ink);
+}
+#feedbackWorkspace .feedback-row-skip { display: flex; justify-content: center; align-items: center; min-height: 44px; cursor: pointer; }
+.feedback-row-skip span { display: none; }
+.feedback-skip-badge, .feedback-schedule-row .feedback-repeat-badge {
+  display: inline-block; margin-right: 7px; padding: 3px 6px; font-size: 12px; border-radius: 6px;
+}
+.feedback-skip-badge { background: #e7e5ed; color: #605872; }
+#feedbackWorkspace .feedback-row-delete {
+  width: 40px; min-height: 42px; padding: 0; border: 0; border-radius: 10px;
+  background: transparent; color: #817a93;
+}
+#feedbackWorkspace .feedback-row-delete:hover { color: #aa2345; background: #ffeef3; }
+.feedback-no-matches { display: grid; justify-items: center; margin-top: 40px; color: var(--fb-subtle); font-size: 14px; }
+.feedback-schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: end; }
+#feedbackScheduleForm .feedback-schedule-actions {
+  position: sticky; bottom: var(--fb-nav-inset); z-index: 2; background: white; padding: 12px var(--fb-px);
+  margin: -12px calc(-1 * var(--fb-px)) 0; border-radius: 0 0 16px 16px;
+}
+#feedbackScheduleEditor:has(.feedback-series-settings[open]) .feedback-schedule-actions { position: static; }
+#feedbackScheduleForm [data-feedback-add-row] { margin-right: auto; }
+[data-feedback-dirty] { color: #885815; font-size: 13px; font-weight: 600; }
+#feedbackScheduleForm [data-feedback-add-custom], #feedbackScheduleForm [data-feedback-add-row] {
+  color: var(--brand-purple); padding-inline: 12px; border: 1px solid transparent; background: var(--fb-tint);
+}
+#feedbackScheduleForm :is([data-feedback-add-custom],[data-feedback-add-row]):hover { background: #eae0ff; }
 .feedback-repeat-dialog {
   width: min(520px, calc(100vw - 28px)); max-height: calc(100dvh - 32px); padding: 22px; background: white;
   border: 1px solid var(--fb-border); border-radius: 18px; color: var(--ink); overflow: auto;
 }
 .feedback-repeat-dialog::backdrop { background: #21143385; }
 #feedbackWorkspace .feedback-repeat-dialog h3 { font-size: 20px; }
-
-@media (max-width: 1100px) {
+@media (max-width: 1130px) {
   #feedbackView { --fb-gap: 12px; }
-  #feedbackWorkspace .feedback-schedule-actions button { padding: 9px; font-size: 13px; }
+  #feedbackScheduleForm .feedback-schedule-actions button { padding: 9px; font-size: 13px; }
+  .feedback-schedule-row, .feedback-schedule-columns { gap: 8px; }
 }
-@media (max-width: 940px) {
-
-
-  .feedback-schedule-header.has-format, #feedbackSeriesForm { grid-template-columns: repeat(2, minmax(0,1fr)); }
+@media (max-width: 980px) {
+  .feedback-schedule-settings { --fb-nav-inset: calc(66px + env(safe-area-inset-bottom)); }
   .feedback-assign-course { grid-template-columns: minmax(0,1fr); }
-  .feedback-schedule-table-wrap { border: 0; border-radius: 0; }
-  .feedback-schedule-table, .feedback-schedule-table td { display: block; min-width: 0; }
-  .feedback-schedule-table thead { display: none; }
-  .feedback-schedule-table tbody { display: grid; gap: 10px; }
-  .feedback-schedule-table tr {
-    display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; align-items: center;
-    gap: 8px; padding: 10px; background: #faf9fc; border: 1px solid var(--fb-border); border-radius: 12px;
-  }
-  .feedback-schedule-table tr.is-selected { border-color: var(--brand-purple); }
-  .feedback-schedule-table tr.is-selected td:first-child { box-shadow: none; }
-  .feedback-schedule-table td { border: 0; padding: 0; }
-  .feedback-schedule-table td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 650; margin-bottom: 5px; }
-  .feedback-schedule-table td:nth-child(2) { grid-column: 2 / -1; }
-  .feedback-schedule-table td:nth-child(3) { grid-column: 1 / -1; }
-  .feedback-schedule-table .feedback-row-enabled { grid-row: 3; grid-column: 1 / 3; justify-self: start; }
-  .feedback-schedule-table .feedback-row-enabled span { display: inline; }
-  .feedback-schedule-table .feedback-row-kind { grid-row: 3; grid-column: 2; justify-self: end; }
-  .feedback-schedule-table .feedback-row-delete { grid-row: 3; grid-column: 3; }
-  .feedback-schedule-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
-  #feedbackScheduleForm [data-feedback-undo] { margin: 0; }
 }
-@media (max-width: 640px) {
-  .feedback-series-settings summary span { display: none; }
-  .feedback-fields, .feedback-schedule-header, .feedback-schedule-header.has-format { grid-template-columns: minmax(0,1fr); }
-  #feedbackWorkspace .feedback-schedule-actions button { padding: 8px 5px; }
-  .feedback-schedule-table tr { grid-template-columns: minmax(0, .6fr) minmax(0, 1fr) auto; }
-  .feedback-schedule-table .feedback-row-kind { display: none; }
-  .feedback-schedule-table .feedback-row-kind:has(.feedback-repeat-badge) { display: block; grid-column: 1 / -1; grid-row: 4; justify-self: start; }
+@media (max-width: 710px) {
+  #feedbackScheduleEditor { --fb-px: 12px; gap: 10px; padding-top: 8px; }
+  .feedback-schedule-settings { gap: 9px; }
+  #feedbackScheduleEditor h2 { font-size: 17px; }
+  .feedback-schedule-title { display: grid; grid-template-columns: auto auto; gap: 0 8px; align-content: center; }
+  [data-feedback-dirty] { grid-column: 1 / -1; line-height: 1.15; font-size: 12px; }
+  #feedbackWorkspace .feedback-series-settings summary { font-size: 13px; gap: 5px; padding: 6px 8px; }
+  .feedback-schedule-header { grid-template-columns: minmax(0,1fr) 145px; column-gap: 8px; }
+  #feedbackWorkspace .feedback-schedule-header :is(input, select) { padding-inline: 7px; font-size: 14px; }
+  #feedbackWorkspace #feedbackFirstHint { font-size: 12px; }
+  .feedback-schedule-tools { gap: 6px; }
+  #feedbackWorkspace #feedbackScheduleSearch { font-size: 14px; padding-inline: 31px 6px; }
+  #feedbackWorkspace .feedback-schedule-search svg { left: 8px; width: 16px; }
+  #feedbackWorkspace .feedback-jump { padding: 0 9px; font-size: 13px; gap: 5px; }
+  .feedback-schedule-columns { display: none; }
+  .feedback-schedule-row {
+    grid-template-columns: 40px minmax(0,1fr) auto 34px;
+    gap: 0 5px; padding-block: 5px;
+  }
+  .feedback-schedule-table-wrap { scroll-padding-block: 6px; }
+  #feedbackWorkspace .feedback-schedule-row [name=number] { min-height: 36px; padding: 5px 0; }
+  #feedbackWorkspace .feedback-row-date { padding-inline: 1px; justify-self: start; }
+  #feedbackWorkspace .feedback-row-date [name=date] { font-size: 14px; }
+  #feedbackWorkspace .feedback-row-skip { font-size: 12px; font-weight: 500; gap: 5px; }
+  .feedback-row-skip span { display: inline; }
+  #feedbackWorkspace .feedback-row-delete { width: 34px; }
+  .feedback-row-topic { grid-area: 2 / 1 / auto / -1; }
+  #feedbackWorkspace .feedback-material-picker { padding: 2px 3px; }
+  #feedbackScheduleForm .feedback-schedule-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); padding-block: 10px; gap: 8px; }
+  #feedbackScheduleForm .feedback-schedule-actions button { width: 100%; padding: 6px 3px; gap: 5px; }
+  #feedbackScheduleForm .feedback-schedule-actions [type=submit] { grid-column: 2; }
   .feedback-weekdays { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
   .feedback-weekdays span { min-width: 0; padding: 5px 0; }
-  #feedbackSeriesForm { grid-template-columns: minmax(0,1fr); }
+  #feedbackSeriesForm { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 10px; gap: 10px; }
+  #feedbackSeriesForm [name=startDate], #feedbackSeriesForm select { padding-inline: 4px; font-size: 14px; }
+  #feedbackSeriesForm :is(.feedback-series-preview,button,[data-feedback-interval],label:has([name=pattern])) { grid-column: 1/-1; }
   .feedback-repeat-dialog { padding: 16px; }
 }
+@media (max-width: 390px) {
+  .feedback-row-date span { display: none; }
+  .feedback-schedule-header { grid-template-columns: minmax(0,1fr) 133px; }
+}
 @media (max-width: 365px) {
-  .feedback-tabs svg, .feedback-schedule-actions svg { display: none; }
-
-  #feedbackWorkspace .feedback-schedule-actions { grid-template-columns: minmax(0,1fr); }
-  .feedback-schedule-table tr { grid-template-columns: minmax(0, .5fr) minmax(0, 1fr) auto; padding: 7px; }
-  #feedbackWorkspace .feedback-schedule-table input { padding-inline: 5px; }
+  #feedbackWorkspace .feedback-tabs svg, #feedbackWorkspace .feedback-schedule-actions svg,
+  #feedbackWorkspace .feedback-series-settings svg:first-child, .feedback-schedule-count,
+  #feedbackWorkspace .feedback-jump svg { display: none; }
+  #feedbackWorkspace .feedback-schedule-settings [data-feedback-add-group] { font-size: 13px; padding: 8px; }
+  #feedbackWorkspace .feedback-schedule-settings [data-feedback-collapse] { gap: 4px; }
+  #feedbackWorkspace .feedback-schedule-settings .feedback-inline-actions { gap: 4px; }
+  #feedbackScheduleForm .feedback-schedule-actions button { font-size: 12px; }
+  .feedback-schedule-header { grid-template-columns: minmax(0,1fr) 126px; }
+  #feedbackWorkspace .feedback-schedule-header :is(input, select) { padding-inline: 5px; font-size: 13px; }
+  #feedbackSeriesForm { grid-template-columns: minmax(0,1fr); }
+  .feedback-schedule-row { grid-template-columns: 35px minmax(0,1fr) auto 32px; gap: 1px; }
+  #feedbackWorkspace .feedback-row-date [name=date] { font-size: 13px; }
+  #feedbackWorkspace .feedback-row-skip { gap: 3px; }
+  #feedbackWorkspace .feedback-row-delete { width: 32px; }
+}
+@media (max-width: 710px) and (max-height: 800px) {
+  .feedback-schedule-settings { gap: 5px; --fb-list-min: 114px; }
+  #feedbackScheduleEditor { gap: 6px; padding-top: 5px; }
+  #feedbackScheduleForm { gap: 6px; }
+  #feedbackScheduleForm .feedback-schedule-actions { margin-top: -6px; padding-block: 6px; gap: 5px; }
+  #feedbackWorkspace .feedback-group-card { padding-block: 6px; }
+}
+@media (max-height: 650px) {
+  .feedback-schedule-settings > .feedback-inline-actions, #feedbackScheduleForm .feedback-schedule-actions { position: relative; inset: auto; }
 }

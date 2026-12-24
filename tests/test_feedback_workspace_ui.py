@@ -678,6 +678,56 @@ def test_course_change_preserves_incomplete_date(feedback_page):
     assert page.locator("#feedbackCourse").input_value() == course
 
 
+@pytest.mark.parametrize("width", [320, 390, 1280])
+def test_search_schedule_jump_and_save_only_the_edited_date(feedback_page, width):
+    page = feedback_page
+    page.set_viewport_size({"width": width, "height": 844})
+    page.locator("#feedbackActiveLesson").select_option(index=17)
+    open_feedback_schedule(page)
+    save = page.locator("#feedbackScheduleForm [type=submit]")
+    bounds = save.bounding_box()
+    assert bounds["y"] + bounds["height"] <= 844 - (66 if width < 980 else 0)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    search = page.locator("#feedbackScheduleSearch")
+    visible = page.locator("[data-feedback-schedule-row]:visible")
+    before = page.evaluate("feedbackState.editor.rows")
+    search.fill("несуществующая тема")
+    assert not visible.count()
+    page.locator("[data-feedback-reset-search]").click()
+    assert visible.count() == len(before)
+    search.fill("ПЕРЕМЕННЫЕ")
+    assert "Переменные" in visible.first.inner_text()
+    search.fill("№ 15")
+    assert visible.count() == 1
+    search.press("Enter")
+    assert visible.locator("[name=date]").evaluate("e => document.activeElement === e")
+    assert not page.evaluate("feedbackState.editorDirty")
+    assert visible.locator("[name=number]").input_value() == "15"
+    original = before[14]["date"]
+    search.fill(".".join(original.split("-")[::-1]))
+    assert visible.locator("[name=number]").input_value() == "15"
+    changed = page.evaluate("date => feedbackShiftDate(date, 1)", original)
+    visible.locator("[name=date]").fill(changed)
+    page.locator("[data-feedback-jump]").click()
+    assert search.input_value() == ""
+    assert visible.count() == len(before)
+    selected = page.locator("[data-feedback-schedule-row].is-selected")
+    assert selected.locator("[name=number]").input_value() == "18"
+    assert selected.evaluate("""e => {
+        const row = e.getBoundingClientRect();
+        const list = e.closest('.feedback-schedule-table-wrap').getBoundingClientRect();
+        return row.top >= list.top && row.bottom <= list.bottom;
+    }""")
+    page.locator("[data-feedback-undo]").click()
+    assert visible.nth(14).locator("[name=date]").input_value() == original
+    search.fill("15")
+    visible.locator("[name=date]").fill(changed)
+    save.click()
+    page.wait_for_function("!feedbackState.editorDirty")
+    before[14]["date"] = changed
+    assert page.evaluate("feedbackSchedule(feedbackState.group).rows") == before
+
+
 def test_duplicate_schedule_numbers_are_rejected(feedback_page):
     page = feedback_page
     open_feedback_schedule(page)

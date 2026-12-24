@@ -1,0 +1,301 @@
+/* Staff bank report. Scope layout to the available space beside the navigation rail. */
+.bank-management {
+  container: bank-management / inline-size;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  color: var(--ink);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-management :is(h2, h3, p, dl, dd) { margin: 0; }
+.bank-management h2 { font-size: clamp(22px, 3.2cqi, 30px); line-height: 1.15; }
+.bank-management h3 { font-size: 21px; line-height: 1.25; }
+.bank-management svg { width: 18px; height: 18px; flex: none; }
+.bank-management summary { cursor: pointer; list-style: none; }
+.bank-management summary::-webkit-details-marker { display: none; }
+.bank-management :is(summary, button, select, input):focus-visible {
+  outline: 2px solid var(--brand-purple);
+  outline-offset: -2px;
+}
+
+.bank-management-head,
+.bank-record-results {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.bank-management-refresh,
+.bank-record-profile,
+.bank-record-results button,
+.bank-rate-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  padding: 0 12px;
+  color: var(--brand-purple);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 700;
+}
+.bank-management-refresh {
+  min-width: 44px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: white;
+}
+.bank-management-refresh:disabled { opacity: .6; }
+.bank-management-refresh:disabled svg { animation: bank-report-spin 1s linear infinite; }
+@keyframes bank-report-spin { to { transform: rotate(360deg); } }
+
+.bank-management-overview,
+.bank-records,
+.bank-record-empty {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: white;
+  box-shadow: var(--shadow-soft);
+}
+.bank-management-stats {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr 1fr;
+  align-items: center;
+  padding-block: 22px;
+  background:
+    radial-gradient(ellipse 180px 110px at 93% -35%, transparent 98%, #ffffff38 99%, transparent 100%),
+    radial-gradient(ellipse 240px 160px at 93% -35%, transparent 98%, #ffffff25 99%, transparent 100%),
+    linear-gradient(110deg, #5521af, #7545d4);
+  color: white;
+}
+.bank-management-stats > div {
+  padding: 0 clamp(16px, 3cqi, 32px);
+  border-inline-start: 1px solid #ffffff3b;
+}
+.bank-management-stats > div:first-child { border: 0; }
+.bank-management-stats dt { color: #f2ecff; font-size: 14px; }
+.bank-management-stats dd {
+  margin-top: 5px;
+  font-size: clamp(19px, 2.45cqi, 26px);
+  font-weight: 750;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.bank-management-stats > div:first-child dd { color: var(--brand-yellow); }
+.bank-management-rate > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 10px 22px;
+}
+.bank-management-rate > summary > svg { width: 23px; height: 23px; color: var(--brand-purple); }
+.bank-management-rate small { color: var(--muted); font-size: 13px; margin-left: 12px; }
+.bank-rate-toggle { margin-left: auto; }
+.bank-management-rate[open] .bank-rate-toggle span:first-child,
+.bank-management-rate:not([open]) .bank-rate-toggle span:nth-child(2) { display: none; }
+.bank-management-rate[open] .bank-rate-toggle svg,
+.bank-record[open] summary > svg { transform: rotate(180deg); }
+.bank-rate-editor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding: 16px 22px;
+}
+.bank-rate-editor p {
+  max-width: 56ch;
+  font-size: 14px;
+  color: var(--muted);
+}
+.bank-rate-editor form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 10px;
+  width: min(100%, 300px);
+  flex-shrink: 0;
+}
+.bank-rate-editor form label { width: auto; min-width: 0; }
+.bank-rate-editor form :is(input, button) { min-height: 44px; height: 44px; border-radius: 12px; }
+.bank-rate-editor form input { font-size: 16px; }
+
+.bank-management-report { min-width: 0; margin-top: 6px; }
+.bank-record-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin-block: 14px;
+}
+.bank-record-filters label { position: relative; }
+.bank-record-filters label > svg {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.bank-record-filters :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  border: 1px solid #dcd7e6;
+  border-radius: 12px;
+  background-color: white;
+  color: var(--ink);
+  font-size: 15px;
+  text-overflow: ellipsis;
+}
+.bank-record-filters input { padding-left: 42px; }
+.bank-record-results {
+  margin-block: -6px 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.bank-record-results button { padding: 0 4px; }
+.bank-record-empty {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 34px 18px;
+  color: var(--muted);
+  text-align: center;
+}
+.bank-record-empty strong { color: var(--ink); }
+.bank-record-empty svg { width: 30px; height: 30px; margin-bottom: 5px; color: var(--brand-purple); }
+.bank-record-line {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) 18px;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+}
+.bank-record-columns {
+  padding-block: 12px;
+  background: #faf9fc;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.bank-record { border-top: 1px solid var(--line); }
+.bank-record[open] { background: #faf8ff; }
+.bank-record-person {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.bank-record-person small { display: block; color: var(--muted); font-size: 13px; }
+.bank-record-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  font-weight: 800;
+  color: var(--brand-purple);
+  background: var(--brand-purple-soft);
+}
+.bank-record-amount { overflow-wrap: anywhere; }
+.bank-record-date { font-size: 14px; }
+.bank-record-date span { display: none; }
+.bank-record-state {
+  justify-self: start;
+  border-radius: 12px;
+  padding: 5px 10px;
+  color: #605674;
+  background: var(--surface-strong);
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.bank-record-state.is-active { color: #126858; background: #e0f7ef; }
+.bank-record summary > svg { color: var(--muted); }
+.bank-record-info { padding: 0 20px 14px; }
+.bank-record-info dl {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+  gap: 12px;
+  padding-block: 14px;
+}
+.bank-record-info dt { font-size: 13px; color: var(--muted); }
+.bank-record-info dd { margin-top: 3px; font-weight: 700; overflow-wrap: anywhere; }
+.bank-record-profile { background: var(--brand-purple-soft); }
+@media (hover: hover) {
+  .bank-record summary:hover,
+  .bank-management-refresh:hover,
+  .bank-management-rate summary:hover .bank-rate-toggle,
+  .bank-record-results button:hover { background: #f4efff; }
+  .bank-record-profile:hover { background: #e7dcff; }
+}
+
+@container bank-management (max-width: 940px) {
+  .bank-record-info dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bank-record-line { padding-inline: 16px; gap: 10px; }
+}
+
+@container bank-management (max-width: 740px) {
+  .bank-management h3 { font-size: 19px; }
+  .bank-management-refresh span { display: none; }
+  .bank-management-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 16px;
+    padding-block: 16px;
+  }
+  .bank-management-stats > div:nth-child(odd) { border: 0; }
+  .bank-management-stats dt { font-size: 13px; }
+  .bank-management-stats dd { margin-top: 2px; }
+  .bank-management-rate > summary { padding: 10px 14px; gap: 8px; }
+  .bank-management-rate small { display: block; font-size: 12px; margin: 0; }
+  .bank-rate-toggle { padding-inline: 2px; gap: 4px; }
+  .bank-rate-editor { flex-direction: column; align-items: start; gap: 12px; padding: 14px; }
+  .bank-rate-editor form { width: 100%; }
+  .bank-record-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-block: 12px; }
+  .bank-record-filters label { grid-column: 1 / -1; }
+  .bank-record-filters input { font-size: 16px; }
+  .bank-record-columns { display: none; }
+  .bank-record:first-of-type { border: 0; }
+  .bank-record-line:not(.bank-record-columns) {
+    grid-template-columns: 1fr auto 18px;
+    grid-template-areas: "person amount arrow" "date status arrow";
+    padding: 14px;
+    gap: 8px;
+  }
+  .bank-record-person { grid-area: person; }
+  .bank-record-avatar { display: none; }
+  .bank-record-amount { grid-area: amount; text-align: right; max-width: 30cqi; }
+  .bank-record-date { grid-area: date; font-size: 13px; color: var(--muted); }
+  .bank-record-date span { display: inline; }
+  .bank-record-state { grid-area: status; justify-self: end; max-width: 30cqi; text-align: center; }
+  .bank-record summary > svg { grid-area: arrow; }
+  .bank-record-info { padding-inline: 14px; }
+  .bank-record-info dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bank-record-profile { width: 100%; }
+}
+
+@container bank-management (max-width: 340px) {
+  .bank-management h2 { font-size: 20px; }
+  .bank-management-stats > div { padding-inline: 12px; }
+  .bank-management-stats dt { font-size: 12px; }
+  .bank-management-rate > summary > svg { display: none; }
+  .bank-rate-toggle { font-size: 13px; }
+  .bank-record-filters :is(input, select) { font-size: 14px; }
+  .bank-record-line:not(.bank-record-columns) {
+    grid-template-areas: "person person arrow" "date amount arrow" "status status arrow";
+    padding: 12px;
+    font-size: 14px;
+  }
+  .bank-record-state { justify-self: start; max-width: none; }
+  .bank-record-results { font-size: 12px; }
+}

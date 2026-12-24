@@ -43,14 +43,6 @@ function bankDateInputValue(offsetDays) {
   return `${year}-${month}-${day}`;
 }
 
-function bankExactInterestLabel(value) {
-  const amount = Number(value || 0);
-  return `${amount.toLocaleString("ru-RU", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 4,
-  })} AC`;
-}
-
 function normalizeBankProjection(item) {
   return {
     openedOn: item.opened_on || "",
@@ -63,32 +55,33 @@ function normalizeBankProjection(item) {
   };
 }
 
-function projectDemoBankDeposit({ amount, annualRateBps, openedOn, maturityOn }) {
+// Match the bank's daily rounding to 12 decimals and monthly credit in whole AC.
+// The server still calculates the final preview before a real deposit is opened.
+function estimateBankDeposit({ amount, annualRateBps, openedOn, maturityOn }) {
   const opened = new Date(`${openedOn}T12:00:00Z`);
   const maturity = new Date(`${maturityOn}T12:00:00Z`);
   let cursor = new Date(opened);
   cursor.setUTCDate(cursor.getUTCDate() + 1);
   let capitalizedInterest = 0;
-  let pendingInterest = 0;
+  const scale = 1_000_000_000_000n;
+  const denominator = 10_000n * 365n;
+  let pendingInterest = 0n;
   let accrualDays = 0;
-  const roundHalfUp = (value) => (
-    value >= 0 ? Math.floor(value + 0.5) : Math.ceil(value - 0.5)
-  );
+  const roundedInterest = () => Math.max(0, Number((pendingInterest + scale / 2n) / scale));
   while (cursor < maturity) {
     const balance = amount + capitalizedInterest;
-    pendingInterest += balance * annualRateBps / 10000 / 365;
-    pendingInterest = Math.round(pendingInterest * 1e12) / 1e12;
+    pendingInterest += (BigInt(balance * annualRateBps) * scale + denominator / 2n) / denominator;
     const nextDay = new Date(cursor);
     nextDay.setUTCDate(nextDay.getUTCDate() + 1);
     if (nextDay.getUTCMonth() !== cursor.getUTCMonth()) {
-      const postedInterest = Math.max(0, roundHalfUp(pendingInterest));
+      const postedInterest = roundedInterest();
       capitalizedInterest += postedInterest;
-      pendingInterest = Math.round((pendingInterest - postedInterest) * 1e12) / 1e12;
+      pendingInterest -= BigInt(postedInterest) * scale;
     }
     accrualDays += 1;
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
-  const projectedInterest = capitalizedInterest + Math.max(0, roundHalfUp(pendingInterest));
+  const projectedInterest = capitalizedInterest + roundedInterest();
   return normalizeBankProjection({
     opened_on: openedOn,
     maturity_on: maturityOn,
@@ -202,7 +195,7 @@ function normalizeBankReport(item) {
 
 function demoBankSummary(studentId) {
   const student = students.find((item) => item.id === studentId) || students[0];
-  const hasDeposit = student?.id === "demo-alisa";
+  const hasDeposit = student?.id === "demo-alisa" && queryParam("demo_deposit") !== "new";
   const today = new Date();
   const opened = new Date(today);
   opened.setDate(opened.getDate() - 24);
@@ -499,192 +492,247 @@ function syncBankPersonalBalance(summary) {
   renderCart();
 }
 
-function bankBalanceMarkup(summary, compact = false) {
-  const items = [
-    ["Личный счёт", summary.personalBalance, "wallet-cards"],
-    ["В банке", summary.bankBalance, "landmark"],
-    ["Всего АС", summary.totalBalance, "coins"],
-  ];
-  return `
-    <div class="bank-balances ${compact ? "is-compact" : ""}">
-      ${items.map(([label, amount, icon]) => `
-        <div class="bank-balance-item">
-          <i data-lucide="${icon}" aria-hidden="true"></i>
-          <span>${label}</span>
-          <strong>${Number(amount).toLocaleString("ru-RU")} AC</strong>
-        </div>
-      `).join("")}
-    </div>
-  `;
+const BANK_MAX_AMOUNT = 10_000_000;
+const bankMoney = amount => `${amount.toLocaleString("ru-RU")} AC`;
+
+function bankFriendlyDate(value) {
+  return new Date(`${value}T12:00:00`).toLocaleDateString("ru-RU", {
+    day: "numeric", month: "long", year: "numeric",
+  }).replace(" г.", "");
 }
 
-function bankDepositDetailsMarkup(summary, compact = false) {
+function bankDurationLabel(days) {
+  const unit = { one: "день", few: "дня", many: "дней" }[new Intl.PluralRules("ru").select(days)];
+  return `${days} ${unit}`;
+}
+
+function bankCustomerHero(summary, active) {
   const deposit = summary.deposit;
-  if (!deposit || deposit.status !== "active") return "";
-  const fields = [
-    ["Внесенная сумма", `${deposit.principalAmount.toLocaleString("ru-RU")} AC`],
-    ["Причисленные проценты", `${deposit.capitalizedInterest.toLocaleString("ru-RU")} AC`],
-    ["Ставка", `${bankRateLabel(summary.annualRateBps)} годовых`],
-    ["Открыт", bankDateLabel(deposit.openedOn)],
-    ["Завершится", bankDateLabel(deposit.maturityOn)],
-    ["Осталось", `${deposit.daysRemaining} дн.`],
-  ];
-  if (!compact) {
-    fields.push(["Предварительный доход", bankExactInterestLabel(deposit.pendingInterest)]);
-  }
+  const parent = state.role === "parent";
+  const rate = (summary.annualRateBps / 100).toLocaleString("ru-RU");
+  const label = parent && sortedStudents().length < 2 ? escapeHtml(summary.studentName) : active ? "На вкладе" : "Банк астрокоинов";
+  const title = active ? bankMoney(summary.bankBalance)
+    : parent || !summary.canOpen ? "Вклада пока нет" : "Копишь на приз?";
+  const pitch = summary.annualRateBps
+    ? "Отложи часть астрокоинов. В выбранный день они вернутся на баланс вместе с процентами."
+    : "Сейчас проценты не начисляются. Можно просто отложить астрокоины на потом.";
+  const duration = active ? Math.max(1, (Date.parse(deposit.maturityOn) - Date.parse(deposit.openedOn)) / 86400000) : 1;
+  const progress = active ? Math.min(100, Math.max(0, Math.round(100 * (1 - deposit.daysRemaining / duration)))) : 0;
   return `
-    <div class="bank-deposit-details ${compact ? "is-compact" : ""}">
-      ${fields.map(([label, value]) => `
-        <span><small>${label}</small><strong>${escapeHtml(value)}</strong></span>
-      `).join("")}
-    </div>
-    ${compact ? "" : `
-      <p class="bank-calculation-note">
-        Предварительный доход еще не причислен, не входит в доступный баланс и может измениться при досрочном закрытии.
-      </p>
-    `}
-  `;
+    <section class="savings-hero ${active ? "has-deposit" : ""}">
+      <img class="savings-coins" alt="" src="/miniapp/static/assets/bank-coins.svg" width="236" height="186">
+      <div class="savings-headline ${active && summary.bankBalance >= 10000 ? "long-amount" : ""}">
+        <span><i data-lucide="landmark"></i>${label}</span>
+        <h2>${title}</h2>
+        <span class="savings-rate">${rate}% годовых</span>
+      </div>
+      ${active ? `
+        <div class="savings-progress">
+          <div><span>Внесено <b>${bankMoney(deposit.principalAmount)}</b></span>
+            <span>Проценты <b>+${bankMoney(deposit.capitalizedInterest)}</b></span></div>
+          <progress value="${progress}" max="100" aria-label="Срок вклада"></progress>
+          <div><time datetime="${escapeHtml(deposit.openedOn)}">${escapeHtml(bankDateLabel(deposit.openedOn))}</time>
+            <b>${deposit.daysRemaining > 0 ? `Ещё ${bankDurationLabel(deposit.daysRemaining)}` : "Сегодня"}</b>
+            <time datetime="${escapeHtml(deposit.maturityOn)}">${escapeHtml(bankDateLabel(deposit.maturityOn))}</time></div>
+        </div>` : summary.canOpen ? `<p data-bank-pitch>${pitch}</p>` : ""}
+    </section>`;
 }
 
-function bankHistoryMarkup(history) {
-  if (!history.length) {
-    return '<div class="empty-state bank-empty-history">Операций по вкладу пока нет.</div>';
-  }
+function bankCustomerInfo(summary, active) {
+  const deposit = summary.deposit;
+  const parent = state.role === "parent";
+  const amount = deposit?.pendingInterestRounded || 0;
+  const due = active && deposit.daysRemaining <= 0;
+  const returnDate = active ? bankFriendlyDate(deposit.maturityOn) : "";
+  const previous = !active && deposit ? `
+    <div class="savings-return">
+      <i data-lucide="check-circle-2"></i>
+      <span>${escapeHtml(BANK_DEPOSIT_STATUS[deposit.status] || "Вклад закрыт")} · На баланс вернулось ${bankMoney(deposit.returnedAmount)}</span>
+    </div>` : "";
+  const readOnly = parent ? "Родители могут следить за вкладом. Открыть, пополнить или закрыть его можно из кабинета ученика."
+    : summary.studentStatus !== "active" ? "После завершения обучения открыть вклад нельзя."
+    : "Операции со вкладом сейчас недоступны.";
+  const pending = active && !due && amount > 0
+    ? `<p>Ещё около <b>${bankMoney(amount)}</b> ожидают начисления. Эта сумма пока не входит во вклад.</p>` : "";
+  const expandRules = !active && summary.canOpen && window.matchMedia("(min-width: 1050px)").matches;
   return `
-    <div class="bank-history-list">
+    <div class="savings-explainer">
+      ${previous}
+      ${active ? `
+        <div class="savings-return">
+          <i data-lucide="calendar-check"></i>
+          <span><strong>${due ? "Срок вклада закончился" : `Возврат ${returnDate}`}</strong>
+          Сумма вклада и проценты автоматически вернутся на баланс.</span>
+        </div>
+        <div class="savings-total"><span>Всего с учётом вклада</span><strong>${bankMoney(summary.totalBalance)}</strong></div>` : ""}
+      ${!due && !(active ? summary.canTopUp || summary.canCloseEarly : summary.canOpen) ? `<p>${readOnly}</p>` : ""}
+      ${!due && summary.studentStatus === "active" ? `
+        <details class="savings-faq" ${expandRules ? "open" : ""}>
+          <summary><i data-lucide="circle-help"></i>Как работает вклад?<i data-lucide="chevron-down"></i></summary>
+          <div>
+            <p><b>Один вклад на ученика.</b> Его можно пополнять. Пока астрокоины в банке, их нельзя потратить в магазине.</p>
+            ${summary.annualRateBps > 0
+              ? "<p><b>Банк добавит проценты.</b> Они копятся со следующего дня после взноса. В конце месяца они прибавляются ко вкладу и тоже приносят проценты.</p>"
+              : "<p><b>Ставка сейчас 0%.</b> Новые проценты не начисляются.</p>"}
+            ${pending}
+            <p>Школа может изменить ставку. Уже начисленные проценты при этом сохранятся.</p>
+            <p><b>В день возврата</b> астрокоины сами вернутся на баланс. За этот день проценты не начисляются.</p>
+            <p>Забрать часть вклада нельзя. Если закрыть его раньше срока, вернутся только взносы, а проценты сгорят.</p>
+          </div>
+        </details>` : ""}
+      ${active && !due && summary.canCloseEarly ? `
+        <button type="button" class="savings-close" data-bank-early-close>
+          <i data-lucide="lock-open"></i>Закрыть досрочно
+        </button>` : ""}
+    </div>`;
+}
+
+function bankCustomerForm(summary, active) {
+  if (active ? !summary.canTopUp || summary.deposit.daysRemaining <= 0 : !summary.canOpen) return "";
+  const max = Math.min(BANK_MAX_AMOUNT, summary.personalBalance);
+  const title = active ? "Пополнить вклад" : "Новый вклад";
+  if (max < 1) return `
+    <section class="savings-form savings-empty">
+      <i data-lucide="wallet"></i><h3>На балансе пока нет AC</h3>
+      <p>Получай астрокоины за успехи на занятиях. Когда появится хотя бы 1 AC, ты сможешь ${active ? "пополнить" : "открыть"} вклад.</p>
+    </section>`;
+  const suggestions = [50, 100, 300, 500, 1000].filter(value => value <= max);
+  if (max < 100) suggestions.unshift(...[10, 25].filter(value => value <= max));
+  const example = active ? "" : suggestions.find(value => value >= Math.min(300, max / 4)) || Math.max(1, Math.floor(max / 3));
+  return `
+    <form id="${active ? "bankTopUpForm" : "bankOpenForm"}" class="savings-form" data-bank-amount-form>
+      <h3>${title}</h3>
+      <div class="savings-field">
+        <label for="bankAmount">${active ? "Сколько добавить?" : "Сколько отложить?"}</label>
+        <div class="savings-input"><input id="bankAmount" name="amount" type="number" step="1" min="1" max="${max}" placeholder="Сумма" inputmode="numeric" value="${example}" required aria-describedby="bankEstimate"><b>AC</b></div>
+        ${suggestions.length ? `<div class="savings-options" role="group" aria-label="Быстрый выбор суммы">
+          ${suggestions.slice(-4).map(n => `<button type="button" data-bank-choice="amount" value="${n}">${n.toLocaleString("ru-RU")}</button>`).join("")}
+        </div>` : ""}
+      </div>
+      ${active ? `<p>${summary.deposit.daysRemaining <= 1 ? "Вклад вернётся завтра. Проценты за пополнение не успеют начислиться." :
+        summary.annualRateBps ? "С завтрашнего дня проценты будут начисляться и на эту сумму. Дата возврата не изменится." :
+          "Ставка сейчас 0%. Дата возврата не изменится."}</p>` : `
+        <div class="savings-field">
+          <label for="bankMaturity">Когда вернуть на баланс?</label>
+          <input id="bankMaturity" name="maturity_on" type="date" min="${bankDateInputValue(1)}" max="${bankDateInputValue(365)}" value="${bankDateInputValue(90)}" required aria-describedby="bankEstimate">
+          <div class="savings-options" role="group" aria-label="Быстрый выбор срока">
+            ${[30,90,180].map(n => `<button type="button" data-bank-choice="maturity_on" value="${bankDateInputValue(n)}">${n} дней</button>`).join("")}
+          </div>
+        </div>`}
+      <div id="bankEstimate" class="savings-estimate" role="status" aria-atomic="true"></div>
+      <button class="primary-action" type="submit" disabled>
+        <span>${active ? "Проверить пополнение" : "Проверить вклад"}</span><i data-lucide="arrow-right"></i>
+      </button>
+    </form>`;
+}
+
+function updateBankEstimate(form) {
+  const summary = state.bankSummary;
+  const amountField = form.elements.amount;
+  const amount = amountField.valueAsNumber;
+  const date = form.elements.maturity_on;
+  const button = form.querySelector("[type=submit]");
+  const panel = form.querySelector("#bankEstimate");
+  const pitch = qs("[data-bank-pitch]");
+  for (const choice of form.querySelectorAll("[data-bank-choice]")) {
+    choice.setAttribute("aria-pressed", String(form.elements[choice.dataset.bankChoice].value === choice.value));
+  }
+  let message = "";
+  if (!amountField.validity.valid || !Number.isInteger(amount)) {
+    message = amountField.validity.rangeOverflow
+      ? `Можно внести до ${bankMoney(Number(amountField.max))}.`
+      : "Введи целую сумму от 1 AC.";
+  } else if (date && !date.validity.valid) {
+    message = `Выбери дату от ${bankDateLabel(date.min)} до ${bankDateLabel(date.max)}.`;
+  }
+  button.disabled = Boolean(message) || form.dataset.bankPreviewLoading === "true";
+  panel.classList.toggle("is-invalid", Boolean(message) && (amountField.value !== "" || amountField.validity.badInput));
+  if (message) {
+    if (pitch) pitch.textContent = "Выбери сумму и дату. Банк покажет, сколько AC вернётся на баланс.";
+    panel.textContent = message;
+    return;
+  }
+  const estimate = date && estimateBankDeposit({
+    amount, annualRateBps: summary.annualRateBps,
+    openedOn: bankDateInputValue(0), maturityOn: date.value,
+  });
+  const result = estimate ? estimate.projectedBalance : summary.bankBalance + amount;
+  if (pitch && estimate) {
+    pitch.innerHTML = estimate.projectedInterest > 0
+      ? `Отложи <b>${bankMoney(amount)}</b> на ${bankDurationLabel(estimate.accrualDays + 1)}. При этой ставке на баланс вернётся <b>${bankMoney(result)}</b> вместе с процентами.`
+      : "Астрокоины вернутся на баланс в выбранный день. При этих условиях процентов не будет.";
+  }
+  const description = !estimate ? "" : estimate.projectedInterest > 0
+    ? "При текущей ставке без пополнений."
+    : !summary.annualRateBps ? "Сейчас ставка 0%."
+    : !estimate.accrualDays ? "До завтра проценты не успеют начислиться."
+    : "Проценты округлятся до 0 AC. Попробуй увеличить сумму или срок.";
+  panel.innerHTML = `
+    <div><span>На покупки останется</span><strong>${bankMoney(summary.personalBalance - amount)}</strong></div>
+    <div class="savings-outcome"><span>${date ? "Вернётся на баланс" : "На вкладе станет"}</span><strong>${bankMoney(result)}</strong></div>
+    ${estimate ? `<div class="savings-gain"><span>Из них проценты</span><strong>+${bankMoney(estimate.projectedInterest)}</strong></div><small>${description}</small>` : ""}`;
+}
+
+function bankCustomerHistory(history) {
+  if (!history.length) return "";
+  return `
+    <section class="savings-history">
+      <h3>История вклада</h3>
       ${history.map((entry) => {
         const sign = entry.direction === "debit" ? "−" : entry.direction === "credit" ? "+" : "";
         const amount = entry.direction === "neutral"
           ? (entry.annualRateBps === null ? "" : bankRateLabel(entry.annualRateBps))
-          : `${sign}${entry.amount.toLocaleString("ru-RU")} AC`;
+          : `${sign}${bankMoney(entry.amount)}`;
         return `
-          <article class="bank-history-entry is-${escapeHtml(entry.direction)}">
-            <span class="bank-history-icon" aria-hidden="true">
-              <i data-lucide="${BANK_OPERATION_ICON[entry.operationType] || "landmark"}"></i>
-            </span>
-            <span class="bank-history-copy">
-              <strong>${escapeHtml(entry.title)}</strong>
-              ${entry.comment ? `<span>${escapeHtml(entry.comment)}</span>` : ""}
+          <article class="savings-operation">
+            <span class="savings-icon"><i data-lucide="${BANK_OPERATION_ICON[entry.operationType] || "landmark"}"></i></span>
+            <div><strong>${escapeHtml(entry.title)}</strong>
               <time datetime="${escapeHtml(entry.createdAt)}">${escapeHtml(studentLedgerDate(entry.createdAt))}</time>
-            </span>
-            <strong class="bank-history-amount">${escapeHtml(amount)}</strong>
-          </article>
-        `;
+              ${entry.comment ? `<small>${escapeHtml(entry.comment)}</small>` : ""}
+            </div>
+            <strong class="${entry.direction === "credit" ? "savings-gain" : ""}">${escapeHtml(amount)}</strong>
+          </article>`;
       }).join("")}
-    </div>
-  `;
-}
-
-function bankOpenFormMarkup(summary) {
-  if (!summary.canOpen) {
-    const message = state.role === "parent"
-      ? "Вклад пока не открыт. Операции выполняет ребенок."
-      : summary.studentStatus !== "active"
-        ? "После завершения обучения открыть новый вклад нельзя."
-        : "Открытие вклада сейчас недоступно.";
-    return `<div class="bank-readonly-message"><i data-lucide="info"></i><span>${message}</span></div>`;
-  }
-  return `
-    <form id="bankOpenForm" class="bank-action-form">
-      <div class="bank-action-copy">
-        <h3>Открыть вклад</h3>
-        <p>Ставка ${bankRateLabel(summary.annualRateBps)} годовых. Выберите сумму и дату завершения.</p>
-      </div>
-      <label>
-        <span>Сумма, AC</span>
-        <input name="amount" type="number" min="1" max="${summary.personalBalance}" inputmode="numeric" required />
-      </label>
-      <label>
-        <span>Конечная дата</span>
-        <input name="maturity_on" type="date" min="${bankDateInputValue(1)}" max="${bankDateInputValue(365)}" required />
-      </label>
-      <button class="primary-action" type="submit" ${summary.personalBalance < 1 ? "disabled" : ""}>
-        <i data-lucide="landmark"></i><span>Открыть вклад</span>
-      </button>
-    </form>
-  `;
-}
-
-function bankActiveActionsMarkup(summary) {
-  if (!summary.deposit) return "";
-  if (!summary.canTopUp && !summary.canCloseEarly) {
-    return '<div class="bank-readonly-message"><i data-lucide="eye"></i><span>Операции выполняет ребенок.</span></div>';
-  }
-  return `
-    <div class="bank-active-actions">
-      <form id="bankTopUpForm" class="bank-action-form is-inline">
-        <div class="bank-action-copy">
-          <h3>Пополнить вклад</h3>
-          <p>Пополнение начнет увеличивать процентную базу со следующего дня.</p>
-        </div>
-        <label>
-          <span>Сумма, AC</span>
-          <input name="amount" type="number" min="1" max="${summary.personalBalance}" inputmode="numeric" required />
-        </label>
-        <button class="primary-action" type="submit" ${summary.personalBalance < 1 ? "disabled" : ""}>
-          <i data-lucide="circle-plus"></i><span>Пополнить</span>
-        </button>
-      </form>
-      <button class="secondary-action bank-early-close-button" type="button" data-bank-early-close>
-        <i data-lucide="lock-open"></i><span>Закрыть досрочно</span>
-      </button>
-    </div>
-  `;
+    </section>`;
 }
 
 function renderCustomerBank(summary) {
   const active = summary.deposit?.status === "active";
-  const previousDeposit = summary.deposit && !active ? summary.deposit : null;
+  const form = bankCustomerForm(summary, active);
+  const history = bankCustomerHistory(summary.history);
   return `
-    <div class="section-heading bank-heading">
-      <div>
-        <h2>Банк</h2>
-        ${state.role === "parent" && sortedStudents().length < 2 ? `<span>${escapeHtml(summary.studentName)}</span>` : ""}
+    <div class="savings-layout">
+      <div class="savings-overview">
+        ${bankCustomerHero(summary, active)}
+        ${bankCustomerInfo(summary, active)}
       </div>
+      ${form || history}
     </div>
-    ${bankBalanceMarkup(summary)}
-    <section class="bank-account-section">
-      ${active ? `
-        <div class="bank-section-head">
-          <div><p class="eyebrow">Вклад</p><h3>Действующий вклад</h3></div>
-          <span class="status-badge ok">${BANK_DEPOSIT_STATUS.active}</span>
-        </div>
-        ${bankDepositDetailsMarkup(summary)}
-        ${bankActiveActionsMarkup(summary)}
-      ` : `
-        ${previousDeposit ? `
-          <div class="bank-closed-summary">
-            <span class="status-badge warn">${escapeHtml(BANK_DEPOSIT_STATUS[previousDeposit.status] || "Закрыт")}</span>
-            <strong>Последний вклад закрыт</strong>
-            <span>Возвращено на личный счет: ${previousDeposit.returnedAmount.toLocaleString("ru-RU")} AC</span>
-          </div>
-        ` : ""}
-        ${bankOpenFormMarkup(summary)}
-      `}
-    </section>
-    <section class="bank-history-section">
-      <div class="bank-section-head">
-        <div><p class="eyebrow">Операции</p><h3>История вклада</h3></div>
-        <span>${summary.history.length} записей</span>
-      </div>
-      ${bankHistoryMarkup(summary.history)}
-    </section>
-  `;
+    ${form ? history : ""}`;
 }
 
+document.addEventListener("input", (event) => {
+  const form = event.target.closest("[data-bank-amount-form]");
+  if (form) updateBankEstimate(form);
+});
+
+document.addEventListener("click", (event) => {
+  const option = event.target.closest("[data-bank-choice]");
+  if (!option) return;
+  const form = option.form;
+  form.elements[option.dataset.bankChoice].value = option.value;
+  updateBankEstimate(form);
+});
+
 function bankReportFilteredEntries() {
-  const entries = state.bankReport?.entries || [];
-  const query = state.bankReportSearch.trim().toLocaleLowerCase("ru-RU");
-  return entries.filter((entry) => {
-    const matchesSearch = !query || [entry.studentName, entry.groupName, entry.teacherName]
-      .join(" ")
-      .toLocaleLowerCase("ru-RU")
-      .includes(query);
-    const matchesGroup = state.bankReportGroupFilter === "all"
-      || entry.groupName === state.bankReportGroupFilter;
-    const matchesStatus = state.bankReportStatusFilter === "all"
-      || entry.status === state.bankReportStatusFilter;
-    return matchesSearch && matchesGroup && matchesStatus;
+  const normalize = (text) => text.toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+  const words = normalize(state.bankReportSearch).split(/\s+/).filter(Boolean);
+  return state.bankReport.entries.filter((entry) => {
+    if (state.bankReportGroupFilter !== "all" && entry.groupName !== state.bankReportGroupFilter) return false;
+    if (state.bankReportStatusFilter !== "all" && entry.status !== state.bankReportStatusFilter) return false;
+    if (!words.length) return true;
+    const searchText = normalize([entry.studentName, entry.groupName, entry.teacherName].join(" "));
+    return words.every((word) => searchText.includes(word));
   });
 }
 
@@ -692,79 +740,146 @@ function bankRateForm(settings, id = "bankRateForm") {
   return `
     <form id="${id}" class="bank-rate-form" data-bank-rate-form>
       <label>
-        <span>Процент годовых</span>
-        <span class="bank-rate-input"><input name="annual_rate" type="number" min="0" max="100" step="0.01" value="${(settings.annualRateBps / 100).toFixed(2)}" required /><b>%</b></span>
+        <span>${id === "bankRateForm" ? "Новая ставка годовых" : "Процент годовых"}</span>
+        <span class="bank-rate-input"><input name="annual_rate" type="number" inputmode="decimal" min="0" max="100" step="0.01" value="${(settings.annualRateBps / 100).toFixed(2)}" required /><b>%</b></span>
       </label>
       <button class="primary-action" type="submit">Сохранить</button>
     </form>
   `;
 }
 
+function bankReportRow(entry) {
+  const status = BANK_DEPOSIT_STATUS[entry.status] || entry.status;
+  const group = [entry.groupName, entry.teacherName].filter(Boolean).join(" · ") || "Группа не указана";
+  return `
+    <details class="bank-record">
+      <summary class="bank-record-line">
+        <span class="bank-record-person">
+          <span class="bank-record-avatar" aria-hidden="true">${escapeHtml(entry.studentName.trim()[0] || "У")}</span>
+          <span><strong>${escapeHtml(entry.studentName)}</strong><small>${escapeHtml(group)}</small></span>
+        </span>
+        <strong class="bank-record-amount"><span class="visually-hidden">В банке </span>${bankMoney(entry.bankBalance)}</strong>
+        <span class="bank-record-date"><span>Срок до </span>${escapeHtml(bankDateLabel(entry.maturityOn))}</span>
+        <span class="bank-record-state ${entry.status === "active" ? "is-active" : ""}">${escapeHtml(status)}</span>
+        <i data-lucide="chevron-down" aria-hidden="true"></i>
+      </summary>
+      <div class="bank-record-info">
+        <dl>
+          <div><dt>Дата открытия</dt><dd>${escapeHtml(bankDateLabel(entry.openedOn))}</dd></div>
+          <div><dt>Внесено</dt><dd>${bankMoney(entry.principalAmount)}</dd></div>
+          <div><dt>${entry.status === "early_closed" ? "Отменено процентов" : "Зачислено процентов"}</dt><dd>${bankMoney(entry.capitalizedInterest)}</dd></div>
+          <div><dt>Ставка сейчас</dt><dd>${bankRateLabel(entry.annualRateBps)}</dd></div>
+          <div><dt>Личный счёт</dt><dd>${bankMoney(entry.personalBalance)}</dd></div>
+          <div><dt>Всего со вкладом</dt><dd>${bankMoney(entry.totalBalance)}</dd></div>
+        </dl>
+        ${entry.studentId && canViewStudentProfiles() ? `
+          <button type="button" class="bank-record-profile" data-open-student-profile="${escapeHtml(entry.studentId)}">
+            Карточка ученика <i data-lucide="arrow-up-right" aria-hidden="true"></i>
+          </button>` : ""}
+      </div>
+    </details>
+  `;
+}
+
+function bankReportList() {
+  const total = state.bankReport.entries.length;
+  const entries = bankReportFilteredEntries();
+  const filtered = state.bankReportSearch || state.bankReportGroupFilter !== "all" || state.bankReportStatusFilter !== "all";
+  return `
+    ${filtered ? `
+      <div class="bank-record-results">
+        <span role="status">Найдено ${entries.length} из ${total}</span>
+        <button type="button" data-bank-reset-filters>Сбросить фильтры</button>
+      </div>` : ""}
+    ${entries.length ? `
+      <div class="bank-records">
+        <div class="bank-record-line bank-record-columns" aria-hidden="true">
+          <span>Ученик</span><span>В банке</span><span>Срок до</span><span>Статус</span>
+        </div>
+        ${entries.map(bankReportRow).join("")}
+      </div>` : `
+      <div class="bank-record-empty">
+        <i data-lucide="${total ? "search" : "piggy-bank"}" aria-hidden="true"></i>
+        <strong>${total ? "Вклады не найдены" : "Пока нет вкладов"}</strong>
+        <span>${total ? "Проверьте имя или измените фильтры." : "Когда ученик откроет вклад, он появится здесь."}</span>
+      </div>`}
+  `;
+}
+
+function refreshBankReportList() {
+  const list = qs("#bankReportList");
+  if (!list || !state.bankReport || state.role !== "admin") return;
+  list.innerHTML = bankReportList();
+  refreshIcons();
+}
+
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-bank-reset-filters]")) return;
+  state.bankReportSearch = qs("#bankReportSearch").value = "";
+  state.bankReportGroupFilter = qs("#bankReportGroupFilter").value = "all";
+  state.bankReportStatusFilter = qs("#bankReportStatusFilter").value = "all";
+  refreshBankReportList();
+  qs("#bankReportSearch").focus({ preventScroll: true });
+});
+
 function renderBankManagement() {
   const settings = state.bankSettings;
   const report = state.bankReport;
-  const groups = [...new Set((report?.entries || []).map((entry) => entry.groupName).filter(Boolean))]
-    .sort((left, right) => left.localeCompare(right, "ru"));
-  const entries = bankReportFilteredEntries();
+  const groups = [...new Set(report.entries.map((entry) => entry.groupName).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right, "ru", { numeric: true }));
+  if (!groups.includes(state.bankReportGroupFilter)) state.bankReportGroupFilter = "all";
   return `
-    <div class="section-heading bank-heading">
-      <div>
-        <p class="eyebrow">Управление</p>
-        <h2>Банк</h2>
-        <span>Ставка и остатки по выбранному городу</span>
-      </div>
-    </div>
-    <section class="bank-rate-section">
-      <div class="bank-section-head">
-        <div><p class="eyebrow">Настройка города</p><h3>Процентная ставка</h3></div>
-        <span>Действует с ${bankDateLabel(settings.effectiveOn)}</span>
-      </div>
-      ${bankRateForm(settings)}
-    </section>
-    <section class="bank-report-section">
-      <div class="bank-section-head">
-        <div><p class="eyebrow">Контроль</p><h3>Остатки по вкладам</h3></div>
-        <span>${entries.length} из ${(report?.entries || []).length}</span>
-      </div>
-      <div class="bank-report-metrics">
-        <span><small>Активных вкладов</small><strong>${report.activeDeposits}</strong></span>
-        <span><small>Внесено</small><strong>${report.totalPrincipal.toLocaleString("ru-RU")} AC</strong></span>
-        <span><small>Проценты</small><strong>${report.totalCapitalizedInterest.toLocaleString("ru-RU")} AC</strong></span>
-        <span><small>Всего в банке</small><strong>${report.totalBankBalance.toLocaleString("ru-RU")} AC</strong></span>
-      </div>
-      <div class="bank-report-filters">
-        <label class="search-field">
-          <i data-lucide="search"></i>
-          <input id="bankReportSearch" type="search" value="${escapeHtml(state.bankReportSearch)}" placeholder="ФИО, группа или преподаватель" />
-        </label>
-        <select id="bankReportGroupFilter" aria-label="Группа">
-          <option value="all">Все группы</option>
-          ${groups.map((group) => `<option value="${escapeHtml(group)}" ${state.bankReportGroupFilter === group ? "selected" : ""}>${escapeHtml(group)}</option>`).join("")}
-        </select>
-        <select id="bankReportStatusFilter" aria-label="Статус вклада">
-          <option value="all">Все статусы</option>
-          ${Object.entries(BANK_DEPOSIT_STATUS).map(([value, label]) => `<option value="${value}" ${state.bankReportStatusFilter === value ? "selected" : ""}>${label}</option>`).join("")}
-        </select>
-      </div>
-      <div class="bank-report-list">
-        ${entries.length ? entries.map((entry) => `
-          <article class="bank-report-row">
-            <span class="bank-report-student">
-              <strong>${escapeHtml(entry.studentName)}</strong>
-              <small>${escapeHtml([entry.groupName, entry.teacherName].filter(Boolean).join(" · ") || "Группа не указана")}</small>
+    <div class="bank-management">
+      <header class="bank-management-head">
+        <h2>Банк астрокоинов</h2>
+        <button class="bank-management-refresh" type="button" data-bank-refresh aria-label="Обновить данные банка"
+          ${state.bankManagementLoading ? "disabled" : ""}>
+          <i data-lucide="refresh-cw" aria-hidden="true"></i><span>Обновить</span>
+        </button>
+      </header>
+      <section class="bank-management-overview" aria-label="Действующие вклады и ставка">
+        <dl class="bank-management-stats">
+          <div><dt>Всего в банке</dt><dd>${bankMoney(report.totalBankBalance)}</dd></div>
+          <div><dt>Внесено</dt><dd>${bankMoney(report.totalPrincipal)}</dd></div>
+          <div><dt>Проценты</dt><dd>${bankMoney(report.totalCapitalizedInterest)}</dd></div>
+          <div><dt>Активных вкладов</dt><dd>${report.activeDeposits.toLocaleString("ru-RU")}</dd></div>
+        </dl>
+        <details class="bank-management-rate">
+          <summary>
+            <i data-lucide="badge-percent" aria-hidden="true"></i>
+            <span><strong>${bankRateLabel(settings.annualRateBps)} годовых</strong>
+              <small>Действует с ${escapeHtml(bankDateLabel(settings.effectiveOn))}</small>
             </span>
-            <span><small>Личный счёт</small><strong>${entry.personalBalance.toLocaleString("ru-RU")} AC</strong></span>
-            <span><small>В банке</small><strong>${entry.bankBalance.toLocaleString("ru-RU")} AC</strong></span>
-            <span><small>Внесено</small><strong>${entry.principalAmount.toLocaleString("ru-RU")} AC</strong></span>
-            <span><small>Проценты</small><strong>${entry.capitalizedInterest.toLocaleString("ru-RU")} AC</strong></span>
-            <span><small>Всего АС</small><strong>${entry.totalBalance.toLocaleString("ru-RU")} AC</strong></span>
-            <span><small>Ставка</small><strong>${bankRateLabel(entry.annualRateBps)}</strong></span>
-            <span><small>Срок</small><strong>${bankDateLabel(entry.openedOn)} – ${bankDateLabel(entry.maturityOn)}</strong></span>
-            <span class="status-badge ${entry.status === "active" ? "ok" : "warn"}">${escapeHtml(BANK_DEPOSIT_STATUS[entry.status] || entry.status)}</span>
-          </article>
-        `).join("") : '<div class="empty-state bank-report-empty">Вклады по выбранным фильтрам не найдены.</div>'}
-      </div>
-    </section>
+            <span class="bank-rate-toggle">
+              <span>Изменить</span><span>Свернуть</span><i data-lucide="chevron-down" aria-hidden="true"></i>
+            </span>
+          </summary>
+          <div class="bank-rate-editor">
+            <p>Новая ставка действует с сегодняшнего дня для всех вкладов в городе. Уже начисленные проценты сохранятся.</p>
+            ${bankRateForm(settings)}
+          </div>
+        </details>
+      </section>
+      <section class="bank-management-report" aria-label="Вклады учеников">
+        <h3>Вклады учеников</h3>
+        <div class="bank-record-filters">
+          <label>
+            <i data-lucide="search" aria-hidden="true"></i>
+            <input id="bankReportSearch" type="search" value="${escapeHtml(state.bankReportSearch)}"
+              aria-label="Поиск по ученику, группе или преподавателю" placeholder="Ученик, группа, преподаватель" />
+          </label>
+          <select id="bankReportGroupFilter" aria-label="Группа">
+            <option value="all">Все группы</option>
+            ${groups.map((group) => `<option value="${escapeHtml(group)}" ${state.bankReportGroupFilter === group ? "selected" : ""}>${escapeHtml(group)}</option>`).join("")}
+          </select>
+          <select id="bankReportStatusFilter" aria-label="Статус вклада">
+            <option value="all">Все статусы</option>
+            ${Object.entries(BANK_DEPOSIT_STATUS).map(([value, label]) => `<option value="${value}" ${state.bankReportStatusFilter === value ? "selected" : ""}>${label}</option>`).join("")}
+          </select>
+        </div>
+        <div id="bankReportList">${bankReportList()}</div>
+      </section>
+    </div>
   `;
 }
 
@@ -802,6 +917,8 @@ function renderBankView() {
     content.innerHTML = renderBankManagement();
   } else if (state.bankSummary && state.bankLoadedStudentId === state.activeStudentId) {
     content.innerHTML = renderCustomerBank(state.bankSummary);
+    const form = content.querySelector("[data-bank-amount-form]");
+    if (form) updateBankEstimate(form);
   } else {
     content.innerHTML = `
       <div class="bank-loading" role="status">
@@ -998,7 +1115,10 @@ function openBankConfirmation(confirmation, trigger) {
   dialog.hidden = false;
   document.body.classList.add("dialog-open");
   refreshIcons();
-  window.setTimeout(() => confirmButton.focus(), 40);
+  const initialFocus = confirmation.tone === "danger" ? qs("#cancelBankConfirmationButton") : confirmButton;
+  window.setTimeout(() => {
+    if (state.bankConfirmation === confirmation) initialFocus.focus();
+  }, 40);
 }
 
 function closeBankConfirmation({ restoreFocus = true } = {}) {
@@ -1060,30 +1180,33 @@ async function executeBankMutation(action, payload, endpoint) {
   }
 }
 
-async function submitBankTopUp(form) {
-  if (!state.bankSummary?.deposit || state.bankMutationSaving || !form.reportValidity()) return;
-  const amount = Number.parseInt(new FormData(form).get("amount"), 10);
-  if (!Number.isInteger(amount) || amount < 1 || amount > state.bankSummary.personalBalance) {
-    showNotice("Укажите сумму не больше личного баланса", "danger");
-    return;
-  }
-  const submitButton = form.querySelector("button[type='submit']");
-  const earlyCloseButton = qs("[data-bank-early-close]");
-  if (submitButton) submitButton.disabled = true;
-  if (earlyCloseButton) earlyCloseButton.disabled = true;
-  await executeBankMutation(
-    "topup",
-    { amount },
-    `/api/v1/miniapp/bank/deposits/${encodeURIComponent(state.bankSummary.deposit.id)}/top-ups`,
-  );
-  if (submitButton?.isConnected) submitButton.disabled = false;
-  if (earlyCloseButton?.isConnected) earlyCloseButton.disabled = false;
+function prepareBankTopUpConfirmation(form) {
+  const summary = state.bankSummary;
+  if (!summary?.canTopUp || !summary.deposit || state.bankMutationSaving || !form.reportValidity()) return;
+  const amount = form.elements.amount.valueAsNumber;
+  if (!Number.isInteger(amount) || amount < 1 || amount > summary.personalBalance) return;
+  openBankConfirmation({
+    type: "mutation",
+    action: "topup",
+    title: "Пополнить вклад?",
+    confirmLabel: "Пополнить",
+    payload: { amount },
+    endpoint: `/api/v1/miniapp/bank/deposits/${encodeURIComponent(summary.deposit.id)}/top-ups`,
+    content: `
+      <div class="bank-confirmation-summary">
+        <span><small>Пополнение</small><strong>+${bankMoney(amount)}</strong></span>
+        <span><small>На покупки останется</small><strong>${bankMoney(summary.personalBalance - amount)}</strong></span>
+        <span><small>На вкладе станет</small><strong>${bankMoney(summary.bankBalance + amount)}</strong></span>
+        <span><small>Дата возврата</small><strong>${bankFriendlyDate(summary.deposit.maturityOn)}</strong></span>
+      </div>
+      <p class="savings-warning">Снять часть вклада нельзя. При досрочном закрытии сгорят все проценты.</p>`,
+  }, form.querySelector("button[type=submit]"));
 }
 
 async function loadBankDepositProjection({ amount, maturityOn }) {
   if (!state.bankSummary) throw new Error("Данные банка еще не загружены");
   if (apiContext.demoMode) {
-    return projectDemoBankDeposit({
+    return estimateBankDeposit({
       amount,
       annualRateBps: state.bankSummary.annualRateBps,
       openedOn: bankDateInputValue(0),
@@ -1109,7 +1232,7 @@ async function prepareBankOpenConfirmation(form) {
   if (state.bankMutationSaving || form.dataset.bankPreviewLoading === "true") return;
   if (!form.reportValidity() || !state.bankSummary) return;
   const data = new FormData(form);
-  const amount = Number.parseInt(data.get("amount"), 10);
+  const amount = Number(data.get("amount"));
   const maturityOn = String(data.get("maturity_on") || "");
   if (!Number.isInteger(amount) || amount < 1 || amount > state.bankSummary.personalBalance) {
     showNotice("Укажите сумму не больше личного баланса", "danger");
@@ -1120,7 +1243,10 @@ async function prepareBankOpenConfirmation(form) {
   form.dataset.bankPreviewLoading = "true";
   if (submitButton) submitButton.disabled = true;
   try {
+    const owner = state.bankSummary;
     const projection = await loadBankDepositProjection({ amount, maturityOn });
+    if (!form.isConnected || state.view !== "bank" || state.bankSummary !== owner ||
+        amount !== form.elements.amount.valueAsNumber || maturityOn !== form.elements.maturity_on.value) return;
     openBankConfirmation({
       type: "mutation",
       action: "open",
@@ -1134,24 +1260,25 @@ async function prepareBankOpenConfirmation(form) {
       endpoint: "/api/v1/miniapp/bank/deposits",
       content: `
         <div class="bank-confirmation-summary has-projection">
-          <span><small>С личного счета</small><strong>−${amount.toLocaleString("ru-RU")} AC</strong></span>
-          <span><small>Дата завершения</small><strong>${bankDateLabel(maturityOn)}</strong></span>
+          <span><small>Во вклад</small><strong>${bankMoney(amount)}</strong></span>
+          <span><small>На покупки останется</small><strong>${bankMoney(owner.personalBalance - amount)}</strong></span>
+          <span><small>Дата возврата</small><strong>${bankFriendlyDate(maturityOn)}</strong></span>
           <span><small>Ставка</small><strong>${bankRateLabel(projection.annualRateBps)} годовых</strong></span>
           <span class="bank-confirmation-projection">
             <small>Расчетный доход</small>
-            <strong>+${projection.projectedInterest.toLocaleString("ru-RU")} AC</strong>
-            <em>Итого ${projection.projectedBalance.toLocaleString("ru-RU")} AC</em>
+            <strong>+${bankMoney(projection.projectedInterest)}</strong>
+            <em>Вернётся на баланс <b>${bankMoney(projection.projectedBalance)}</b></em>
           </span>
         </div>
-        <p>Доход рассчитан при условии, что текущая сумма и ставка не изменятся до даты завершения.</p>
-        <p>Частично снять деньги нельзя. Доступно только полное досрочное закрытие с потерей всех процентов.</p>
+        <p>Расчёт верен, если сумма и ставка не изменятся.</p>
+        <p class="savings-warning">Забрать можно только весь вклад. Если закрыть его раньше срока, все проценты сгорят.</p>
       `,
     }, submitButton);
   } catch (error) {
     showNotice(error.message || "Не удалось рассчитать доход", "danger");
   } finally {
     delete form.dataset.bankPreviewLoading;
-    if (submitButton?.isConnected) submitButton.disabled = false;
+    if (form.isConnected) updateBankEstimate(form);
   }
 }
 
@@ -1216,7 +1343,7 @@ document.addEventListener("submit", (event) => {
     void prepareBankOpenConfirmation(form);
   } else if (form.id === "bankTopUpForm") {
     event.preventDefault();
-    void submitBankTopUp(form);
+    prepareBankTopUpConfirmation(form);
   } else if (form.matches("[data-bank-rate-form]")) {
     event.preventDefault();
     if (!form.reportValidity() || !state.bankSettings) return;
@@ -1267,7 +1394,7 @@ document.addEventListener("click", (event) => {
     renderStudentLedgerPanel(ledgerStudentId);
     return;
   }
-  if ("bankEarlyClose" in target.dataset && state.bankSummary?.deposit) {
+  if ("bankEarlyClose" in target.dataset && state.bankSummary?.canCloseEarly && state.bankSummary.deposit) {
     if (state.bankMutationSaving) {
       showNotice("Дождитесь завершения текущей операции", "danger");
       return;
@@ -1283,11 +1410,13 @@ document.addEventListener("click", (event) => {
       endpoint: `/api/v1/miniapp/bank/deposits/${encodeURIComponent(deposit.id)}/early-close`,
       content: `
         <div class="bank-confirmation-summary is-danger">
-          <span><small>Вернется на личный счет</small><strong>${deposit.principalAmount.toLocaleString("ru-RU")} AC</strong></span>
-          <span><small>Будет аннулировано</small><strong>${deposit.capitalizedInterest.toLocaleString("ru-RU")} AC</strong></span>
-          <span><small>Непричисленный доход</small><strong>${bankExactInterestLabel(deposit.pendingInterest)}</strong></span>
+          <span><small>Вернётся на баланс</small><strong>${bankMoney(deposit.principalAmount)}</strong></span>
+          <span><small>Сгорят проценты</small><strong>${bankMoney(deposit.capitalizedInterest)}</strong></span>
         </div>
-        <p>Все проценты будут потеряны. Это действие необратимо.</p>
+        <p>Вернутся только твои взносы. Все проценты сгорят${deposit.pendingInterestRounded > 0
+          ? `, в том числе ещё около ${bankMoney(deposit.pendingInterestRounded)}, которые пока не прибавились ко вкладу`
+          : ""}.</p>
+        <p>Чтобы сохранить проценты, дождись возврата ${bankFriendlyDate(deposit.maturityOn)}.</p>
       `,
     }, target);
     return;
@@ -1307,20 +1436,17 @@ document.addEventListener("click", (event) => {
 document.addEventListener("input", (event) => {
   if (!(event.target instanceof HTMLInputElement) || event.target.id !== "bankReportSearch") return;
   state.bankReportSearch = event.target.value;
-  renderBankView();
-  const input = qs("#bankReportSearch");
-  input?.focus();
-  input?.setSelectionRange(state.bankReportSearch.length, state.bankReportSearch.length);
+  refreshBankReportList();
 });
 
 document.addEventListener("change", (event) => {
   if (!(event.target instanceof HTMLSelectElement)) return;
   if (event.target.id === "bankReportGroupFilter") {
     state.bankReportGroupFilter = event.target.value;
-    renderBankView();
+    refreshBankReportList();
   } else if (event.target.id === "bankReportStatusFilter") {
     state.bankReportStatusFilter = event.target.value;
-    renderBankView();
+    refreshBankReportList();
   }
 });
 

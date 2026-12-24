@@ -1183,10 +1183,11 @@ function renderStatus() {
   };
 
   state.balance = student?.balance || 0;
-  const storeName = state.view === "store" && !isStaff
+  const compactProfileName = ["store", "bank"].includes(state.view) && !isStaff
     ? (state.role === "student" ? student?.name : accountName)
     : "";
-  qs("#profileTitle").textContent = storeName || labels[state.role] || "Профиль";
+  qs("#profileTitle").textContent = compactProfileName || labels[state.role] || "Профиль";
+  qs(".status-balance-label").textContent = state.view === "bank" ? "На покупки" : "Баланс";
   const contextLabel = qs("#studentContextLabel");
   if (contextLabel) {
     contextLabel.textContent = {

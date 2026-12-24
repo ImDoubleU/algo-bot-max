@@ -1,0 +1,269 @@
+/* The customer view keeps the spendable balance in the same profile bar as the shop. */
+body[data-active-view="bank"] .status-strip.is-staff-profile:has(#workspaceRole[hidden]) { display: none !important; }
+body[data-active-view="bank"] .status-strip.is-staff-profile #refreshDataButton,
+body[data-active-view="bank"] #openCartButton { display: none; }
+
+#bankView { padding-block: 0; min-width: 0; }
+#bankContent { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.savings-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  container-type: inline-size;
+}
+.savings-overview, .savings-form, .savings-history {
+  min-width: 0;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.savings-overview { overflow: clip; }
+.savings-hero {
+  isolation: isolate;
+  position: relative;
+  padding: clamp(20px, 2.4cqw, 28px);
+  overflow: hidden;
+  color: #fff;
+  background: radial-gradient(ellipse at 93% 33%, #9554f5 0%, transparent 58%),
+              linear-gradient(115deg, #5022a8, #703bd1);
+}
+.savings-hero::before, .savings-hero::after {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  right: -14%;
+  top: 12%;
+  width: 75%;
+  height: 56%;
+  transform: rotate(-23deg);
+  border: 1px solid #ffffff26;
+  border-radius: 50%;
+}
+.savings-hero::after { top: 16%; right: -22%; }
+.savings-headline { position: relative; width: 64%; display: grid; justify-items: start; gap: 10px; }
+.savings-headline > span:first-child { display: flex; align-items: center; gap: 7px; color: #f5ecff; font-size: 15px; font-weight: 600; }
+.savings-headline svg { width: 18px; height: 18px; flex: none; }
+.savings-headline h2 {
+  margin: 0;
+  font-size: clamp(26px, 3.2cqw, 38px);
+  color: #fff;
+  line-height: 1.12;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+  font-weight: 800;
+}
+.has-deposit .savings-headline h2 { font-size: clamp(32px, 4.1cqw, 48px); }
+.has-deposit .savings-headline.long-amount h2 { font-size: clamp(20px, 7.5cqw, 34px); }
+.savings-rate {
+  border-radius: 24px;
+  display: inline-flex;
+  color: #381b57;
+  background: #ffe474;
+  padding: 6px 11px;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.savings-coins {
+  position: absolute;
+  top: 10px;
+  right: 2%;
+  z-index: -1;
+  width: 38%;
+  max-height: 156px;
+  height: auto;
+  object-fit: contain;
+}
+.savings-hero p { color: #fff; font-size: 16px; line-height: 1.45; margin: 26px 0 0; max-width: 46ch; }
+.savings-progress { display: grid; gap: 13px; margin-top: 26px; }
+.savings-progress > div, .savings-total, .savings-estimate > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.savings-progress > div { color: #ede3ff; font-size: 14px; }
+.savings-progress b { color: #fff; }
+.savings-progress span b { margin-inline-start: 2px; }
+.savings-progress progress {
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  width: 100%;
+  height: 8px;
+  background: #ffffff38;
+  overflow: hidden;
+}
+.savings-progress progress::-webkit-progress-bar { background: transparent; }
+.savings-progress progress::-webkit-progress-value { background: var(--brand-yellow); border-radius: 8px; }
+.savings-progress progress::-moz-progress-bar { background: var(--brand-yellow); }
+.savings-explainer, .savings-form, .savings-history {
+  display: grid;
+  gap: 16px;
+  padding: clamp(18px, 2.3cqw, 26px);
+}
+.savings-explainer { gap: 0; padding-block: 4px; }
+.savings-explainer > * { padding-block: 15px; }
+.savings-explainer > * + * { border-top: 1px solid var(--line); }
+.savings-return, .savings-faq summary, .savings-close {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.savings-return { align-items: start; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.savings-return strong { color: var(--ink); display: block; font-size: 16px; margin-bottom: 3px; }
+.savings-return svg, .savings-faq summary svg, .savings-close svg {
+  color: var(--brand-purple);
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.savings-return svg { margin-top: 2px; }
+.savings-total { font-size: 15px; }
+.savings-total strong { white-space: nowrap; }
+.savings-faq { padding: 0; }
+.savings-faq summary { cursor: pointer; padding: 16px 0; font-size: 15px; font-weight: 700; list-style: none; }
+.savings-faq summary::-webkit-details-marker { display: none; }
+.savings-faq summary svg:last-child { margin-left: auto; width: 17px; }
+.savings-faq[open] summary svg:last-child { transform: rotate(180deg); }
+.savings-faq > div { display: grid; gap: 10px; padding: 0 0 16px; }
+.savings-explainer p, .savings-form p { margin: 0; font-size: 14px; line-height: 1.45; color: #5d576a; }
+.savings-close { border: 0; border-top: 1px solid var(--line); background: none; padding-inline: 0; font-size: 14px; font-weight: 600; color: var(--muted); }
+.savings-close svg { color: inherit; }
+.savings-close:hover { color: #b72344; }
+.savings-faq summary:hover { color: var(--brand-purple); }
+.savings-form h3, .savings-history h3 { margin: 0; font-size: 21px; line-height: 1.2; font-weight: 800; letter-spacing: -.02em; }
+.savings-field { display: grid; gap: 8px; min-width: 0; }
+.savings-field label { font-size: 15px; color: var(--ink); font-weight: 600; }
+.savings-input { position: relative; min-width: 0; }
+.savings-input b { position: absolute; right: 15px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.savings-field input {
+  width: 100%; max-width: 100%; min-width: 0; height: 46px;
+  background: #fff; color: var(--ink); padding: 0 13px; border: 1px solid #d6d1e2; border-radius: 12px;
+  font: inherit; font-size: 16px; font-weight: 600;
+}
+.savings-field input[type=number] { appearance: textfield; padding-right: 50px; font-size: 19px; }
+.savings-field input[type=number]::-webkit-inner-spin-button { appearance: none; }
+.savings-field input[type=date]::-webkit-date-and-time-value { text-align: left; }
+.savings-field input:focus { outline: 2px solid #cbb1fa; border-color: var(--brand-purple); }
+.savings-options { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 7px; }
+.savings-options button {
+  min-height: 38px; border: 1px solid var(--line); border-radius: 10px; padding: 0 4px;
+  background: white; color: #473b57; font-size: 14px; font-weight: 600;
+}
+.savings-options button:hover, .savings-options button[aria-pressed=true] {
+  border-color: #ba9ae9; color: #6027b7; background: #f3edff;
+}
+.savings-estimate {
+  display: grid;
+  gap: 8px;
+  color: #564d68;
+  background: #f6f3fd;
+  border-radius: 14px;
+  padding: 15px;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.savings-estimate strong { margin-left: auto; }
+.savings-estimate.is-invalid { background: #fff0ef; color: #9e273a; }
+.savings-estimate .savings-outcome { color: var(--ink); font-size: 16px; font-weight: 700; }
+.savings-outcome strong { font-size: 20px; letter-spacing: -.02em; }
+.savings-gain { color: #087668; }
+.savings-estimate small { font-size: 13px; color: #625a73; }
+.savings-form .primary-action { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; border-radius: 12px; font-size: 16px; gap: 8px; }
+.savings-form .primary-action svg { width: 18px; height: 18px; }
+.savings-empty > svg { width: 30px; height: 30px; color: var(--brand-purple); }
+.savings-history { gap: 0; padding-bottom: 6px; }
+.savings-history h3 { margin-bottom: 6px; }
+.savings-operation { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 16px 0; }
+.savings-operation + .savings-operation { border-top: 1px solid var(--line); }
+.savings-operation > div { display: grid; gap: 4px; }
+.savings-operation strong { font-size: 15px; }
+.savings-operation time, .savings-operation small { color: var(--muted); font-size: 13px; }
+.savings-icon {
+  display: grid; place-items: center; border-radius: 13px;
+  width: 40px; height: 40px; color: var(--brand-purple); background: var(--brand-purple-soft);
+}
+.savings-icon svg { width: 20px; height: 20px; }
+.savings-operation:has(.savings-gain) .savings-icon { color: #087668; background: #e2f8f3; }
+
+#bankConfirmationDialog .bank-confirmation-dialog { width: min(460px, 100%); border-radius: 20px; }
+#bankConfirmationDialog .dialog-head, #bankConfirmationDialog .dialog-actions { padding: 18px 20px; }
+#bankConfirmationDialog .dialog-head h2 { font-size: 22px; }
+#bankConfirmationDialog .bank-confirmation-content { gap: 12px; padding: 18px 20px; }
+#bankConfirmationDialog .bank-confirmation-summary {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px;
+  background: none; border: 0; border-radius: 0;
+}
+#bankConfirmationDialog .bank-confirmation-summary > span { padding: 0; align-content: start; }
+#bankConfirmationDialog .bank-confirmation-summary small { font-size: 13px; line-height: 1.3; }
+#bankConfirmationDialog .bank-confirmation-summary strong { font-size: 17px; }
+#bankConfirmationDialog .bank-confirmation-summary > .bank-confirmation-projection {
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  padding: 14px;
+  background: #f5f0ff !important;
+  border-radius: 14px;
+}
+#bankConfirmationDialog .bank-confirmation-projection strong { color: #087668; }
+#bankConfirmationDialog .bank-confirmation-projection em {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 15px;
+  color: var(--ink);
+}
+#bankConfirmationDialog .bank-confirmation-content p { font-size: 14px; line-height: 1.45; }
+#bankConfirmationDialog .savings-warning { padding: 12px 14px; background: #fff7da; color: #6a4909; border-radius: 12px; }
+#bankConfirmationDialog .dialog-actions { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); }
+#bankConfirmationDialog .dialog-actions button { min-height: 46px; border-radius: 12px; padding: 6px; }
+#bankConfirmationDialog .is-danger { border-color: var(--danger); }
+
+@media (max-width: 760px), (min-width: 981px) and (max-width: 1040px) {
+  .savings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .savings-headline h2 { font-size: 28px; }
+  .has-deposit .savings-headline h2 { font-size: 36px; }
+  .savings-coins { width: min(37%, 180px); top: 13px; }
+  .savings-hero p { margin-top: 20px; }
+  .savings-hero.has-deposit { padding-bottom: 18px; }
+  .savings-progress { margin-top: 21px; gap: 10px; }
+  .savings-explainer > *:not(details) { padding-block: 12px; }
+  .savings-faq summary { padding-block: 12px; }
+  .savings-options button { min-height: 40px; }
+}
+@media (max-width: 480px) {
+  #bankContent { gap: 12px; }
+  .savings-headline { gap: 8px; }
+  .savings-headline > span:first-child, .savings-progress > div, .savings-rate { font-size: 13px; }
+  .savings-hero p { font-size: 15px; }
+  .savings-form, .savings-history { padding: 16px; }
+  .savings-form { gap: 14px; }
+  .savings-form h3, .savings-history h3 { font-size: 19px; }
+  .savings-estimate { padding: 12px; gap: 6px; }
+  .savings-operation { gap: 9px; padding: 13px 0; }
+  .savings-icon { width: 34px; height: 34px; border-radius: 10px; }
+  .savings-operation strong { font-size: 14px; }
+  .savings-history { padding-bottom: 4px; }
+  #bankConfirmationDialog .dialog-head, #bankConfirmationDialog .dialog-actions,
+  #bankConfirmationDialog .bank-confirmation-content { padding: 14px; }
+  #bankConfirmationDialog .dialog-head h2 { font-size: 19px; }
+}
+@media (max-width: 365px) {
+  .savings-hero { padding: 16px; }
+  .savings-coins { top: 22px; width: 33%; }
+  .savings-headline h2 { font-size: 24px; }
+  .savings-progress > div, .savings-headline > span:first-child { font-size: 12px; gap: 5px; }
+  .savings-total, .savings-estimate .savings-outcome, .savings-options button { font-size: 13px; }
+  .savings-outcome strong { font-size: 17px; }
+  .savings-operation { grid-template-columns: 1fr auto; }
+  .savings-operation .savings-icon { display: none; }
+  .savings-form .primary-action { font-size: 14px; }
+  #bankConfirmationDialog .bank-confirmation-actions button { font-size: 14px; }
+}

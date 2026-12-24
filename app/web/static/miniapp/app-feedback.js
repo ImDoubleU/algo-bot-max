@@ -503,35 +503,100 @@ function feedbackRowTopic(course, row) {
   return row.lesson == null ? row.topic || "Без темы" : feedbackLessonTopic(course, row.lesson);
 }
 
+const feedbackWeekday = new Intl.DateTimeFormat("ru-RU", { weekday: "short", timeZone: "UTC" });
+
+function feedbackScheduleDay(date) {
+  return feedbackValidDate(date) ? feedbackWeekday.format(new Date(`${date}T12:00:00Z`)) : "";
+}
+
+function feedbackScheduleAnchor(editor) {
+  return editor.rows.find((row) => row.id === feedbackState.rowId && !row.skipped)
+    || feedbackCurrentRow(editor, feedbackToday());
+}
+
+function feedbackScheduleRowMarkup(editor, row, selected) {
+  const number = escapeHtml(row.number);
+  const title = row.lesson === null ? "Своя тема" : feedbackRowTopic(editor.course, row);
+  const source = feedbackState.catalog[editor.course]?.[row.lesson - 1]?.title;
+  const prefix = source && row.lesson !== row.number && title !== source ? `${source} · ` : "";
+  const badge = row.skipped ? '<span class="feedback-skip-badge">Пропущено</span>'
+    : row.repeat ? '<span class="feedback-repeat-badge">Повторение</span>' : "";
+  return `<li class="feedback-schedule-row ${row.skipped ? "feedback-disabled-row" : row === selected ? "is-selected" : ""}"
+      data-feedback-schedule-row="${escapeHtml(row.id)}" ${row === selected ? 'aria-current="true"' : ""}>
+      <input name="number" type="number" min="1" max="999" step="1" inputmode="numeric" value="${number}" ${row.skipped ? 'disabled title="Пропущенное занятие не входит в нумерацию"' : ""} required aria-label="Номер занятия">
+      <label class="feedback-row-date">
+        <span aria-hidden="true">${feedbackScheduleDay(row.date)}</span>
+        <input name="date" type="date" min="2000-01-01" max="2100-12-31" value="${escapeHtml(row.date)}" required aria-label="Дата занятия ${number}">
+      </label>
+      <div class="feedback-row-topic">
+        <label class="feedback-material-picker">
+          <span aria-hidden="true">${badge}${escapeHtml(prefix + title)}</span>
+          <i data-lucide="chevron-down" aria-hidden="true"></i>
+          <select name="lesson" aria-label="Материал занятия ${number}">${feedbackLessonOptions(editor.course, row.lesson)}</select>
+        </label>
+        ${row.lesson == null ? `<input name="topic" maxlength="200" placeholder="Название темы (необязательно)" value="${escapeHtml(row.topic || "")}" aria-label="Тема занятия ${number}">` : ""}
+      </div>
+      <label class="feedback-row-skip" title="Пропустить занятие и сдвинуть следующие">
+        <input name="skipped" type="checkbox" ${row.skipped ? "checked" : ""} aria-label="Пропустить занятие ${number}">
+        <span>Пропуск</span>
+      </label>
+      <button class="feedback-row-delete" type="button" data-feedback-remove-row="${escapeHtml(row.id)}" title="Удалить занятие" aria-label="Удалить занятие ${number}"><i data-lucide="trash-2"></i></button>
+    </li>`;
+}
+
 function feedbackScheduleEditorMarkup() {
   const editor = feedbackState.editor || structuredClone(feedbackSchedule(feedbackState.group));
   const cadence = feedbackCadence(editor);
+  const active = editor.rows.filter((row) => !row.skipped);
+  const selected = feedbackScheduleAnchor(editor);
   feedbackState.editor = editor;
-  return `<div class="feedback-schedule-title">
-      <h2>Расписание · ${escapeHtml(feedbackState.group)}</h2>
-      <span data-feedback-dirty ${feedbackState.editorDirty ? "" : "hidden"}>Есть несохранённые изменения</span>
+  return `<div class="feedback-schedule-heading">
+      <div class="feedback-schedule-title">
+        <h2>Расписание</h2>
+        <span class="feedback-schedule-count" aria-label="Занятий в расписании">${active.length}</span>
+        <span data-feedback-dirty role="status" ${feedbackState.editorDirty ? "" : "hidden"}>Не сохранено</span>
+      </div>
+      <details class="feedback-series-settings"><summary><i data-lucide="calendar-days"></i>Заполнить даты<i data-lucide="chevron-down"></i></summary>
+      <form id="feedbackSeriesForm" data-group="${escapeHtml(feedbackState.group)}"><label>Начать с<input name="startDate" type="date" min="2000-01-01" max="2100-12-31" value="${editor.rows[0]?.date || feedbackToday()}" required></label>
+        <label>С темы №<input name="firstLesson" type="number" min="1" max="${feedbackState.catalog[editor.course].length}" value="1" required></label>
+        <label>Номер первого занятия<input name="firstNumber" type="number" min="1" max="999" value="1" required></label>
+        <label>Количество занятий<input name="count" type="number" min="1" max="${feedbackState.catalog[editor.course].length}" value="${feedbackState.catalog[editor.course].length}" required></label>
+        <label>Расписание<select name="pattern"><option value="interval" ${cadence.kind === "interval" ? "selected" : ""}>По интервалу</option><option value="weekdays" ${cadence.kind === "weekdays" ? "selected" : ""}>По дням недели</option></select></label>
+        <label data-feedback-interval>Интервал, дней<input name="interval" type="number" min="1" max="60" value="${cadence.interval || 7}" required></label>
+        <fieldset class="feedback-weekdays" data-feedback-weekdays hidden><legend>Дни занятий</legend>${[[1,"Пн"],[2,"Вт"],[3,"Ср"],[4,"Чт"],[5,"Пт"],[6,"Сб"],[0,"Вс"]].map(([day,label]) => `<label><input type="checkbox" name="weekdays" value="${day}" ${cadence.weekdays?.includes(day) ? "checked" : ""}><span>${label}</span></label>`).join("")}</fieldset>
+        <output class="feedback-series-preview" aria-live="polite"></output>
+        <button class="secondary-action" type="submit">Применить даты</button></form>
+    </details>
     </div>
     <form id="feedbackScheduleForm">
-      <div class="feedback-schedule-header ${feedbackCustomGroup() ? "has-format" : ""}"><label>Курс группы<select name="course">${feedbackCourseOptions(editor.course)}</select></label>
-        <label class="feedback-first-date">Дата первого занятия<input name="firstDate" type="date" min="2000-01-01" max="2100-12-31" value="${editor.rows.find((row) => !row.skipped)?.date || feedbackToday()}" required></label>
-        ${feedbackCustomGroup() ? `<label>Формат<select name="mode">${feedbackModeOptions(editor.mode)}</select></label>` : ""}</div>
-      ${feedbackCustomGroup() ? `<label class="feedback-group-members">Ученики<textarea name="members" maxlength="12000" rows="3">${escapeHtml((editor.members || []).join("\n"))}</textarea></label>` : ""}
-      <div class="feedback-table-hint">
-        <p>Первая дата сдвигает всё расписание. Остальные даты меняют только свой урок.</p>
-        <button type="button" class="feedback-link" data-feedback-jump>К выбранному занятию</button>
+      <div class="feedback-schedule-header">
+        <label>Курс группы<select name="course">${feedbackCourseOptions(editor.course)}</select></label>
+        <label>Первое занятие<input name="firstDate" type="date" min="2000-01-01" max="2100-12-31" value="${active[0]?.date || feedbackToday()}" required aria-describedby="feedbackFirstHint"></label>
+        <p id="feedbackFirstHint">Первая дата сдвигает всё расписание.</p>
       </div>
-      <div class="feedback-schedule-table-wrap"><table class="feedback-schedule-table"><thead><tr><th scope="col">№</th><th scope="col">Дата</th><th scope="col">Материал курса</th><th scope="col">Тип</th><th scope="col">Пропуск</th><th scope="col"><span class="feedback-editor-label">Действия</span></th></tr></thead>
-      <tbody>${editor.rows.map((row) => `<tr class="${row.skipped ? "feedback-disabled-row" : row.id === feedbackState.rowId ? "is-selected" : ""}" data-feedback-schedule-row="${escapeHtml(row.id)}">
-        <td data-label="№ занятия"><input name="number" type="number" min="1" max="999" step="1" value="${escapeHtml(row.number)}" ${row.skipped ? 'disabled title="Выключенное занятие не имеет номера в календаре"' : ""} required aria-label="Номер занятия"></td>
-        <td data-label="Дата"><input name="date" type="date" min="2000-01-01" max="2100-12-31" value="${escapeHtml(row.date)}" required aria-label="Дата занятия ${escapeHtml(row.number)}"></td>
-        <td data-label="Тема"><select name="lesson" aria-label="Материал занятия ${escapeHtml(row.number)}">${feedbackLessonOptions(editor.course, row.lesson)}</select>${row.lesson == null ? `<input name="topic" maxlength="200" placeholder="Название темы (необязательно)" value="${escapeHtml(row.topic || "")}" aria-label="Тема занятия ${escapeHtml(row.number)}">` : ""}</td>
-        <td class="feedback-row-kind">${row.skipped || row.lesson == null ? "" : row.repeat ? '<span class="feedback-repeat-badge">Повторение</span>' : '<span class="feedback-new-material">Новая тема</span>'}</td>
-        <td class="feedback-row-enabled"><label><input name="skipped" type="checkbox" ${row.skipped ? "checked" : ""} aria-label="Пропустить занятие ${escapeHtml(row.number)}"><span>Пропустить</span></label></td>
-        <td class="feedback-row-delete"><button class="icon-button" type="button" data-feedback-remove-row="${escapeHtml(row.id)}" aria-label="Удалить занятие ${escapeHtml(row.number)}"><i data-lucide="trash-2"></i></button></td></tr>`).join("")}</tbody></table></div>
-      <div class="feedback-schedule-actions"><button class="secondary-action" type="button" data-feedback-add-row ${editor.rows.some((row) => !row.skipped && row.lesson != null) ? "" : "disabled"}><i data-lucide="copy-plus"></i>Добавить повтор</button>
+      ${feedbackCustomGroup() ? `<details class="feedback-group-members">
+        <summary><i data-lucide="users"></i>Формат и ученики<i data-lucide="chevron-down"></i></summary>
+        <label>Формат<select name="mode">${feedbackModeOptions(editor.mode)}</select></label>
+        <label>Ученики<textarea name="members" maxlength="12000" rows="3" placeholder="Каждый ученик с новой строки">${escapeHtml((editor.members || []).join("\n"))}</textarea></label>
+      </details>` : ""}
+      <div class="feedback-schedule-tools">
+        <label class="feedback-schedule-search">
+          <i data-lucide="search"></i>
+          <input type="search" id="feedbackScheduleSearch" aria-label="Поиск занятий по номеру, дате или теме" placeholder="№, дата, тема" autocomplete="off">
+        </label>
+        <button type="button" class="feedback-jump" data-feedback-jump title="Вернуться к занятию для сообщения"><i data-lucide="locate-fixed"></i><span>К уроку №${escapeHtml(selected?.number || "")}</span></button>
+      </div>
+      <div class="feedback-schedule-table-wrap">
+        <div class="feedback-schedule-columns" aria-hidden="true"><span>№</span><span>Дата</span><span>Тема занятия</span><span>Пропуск</span></div>
+        <ol class="feedback-schedule-table" aria-label="Занятия группы">${editor.rows.map((row) => feedbackScheduleRowMarkup(editor, row, selected)).join("")}</ol>
+        <div class="feedback-no-matches" hidden><span>Таких занятий нет</span><button type="button" class="feedback-link" data-feedback-reset-search>Очистить поиск</button></div>
+      </div>
+      <div class="feedback-schedule-actions">
         <button class="secondary-action" type="button" data-feedback-add-custom><i data-lucide="plus"></i>Добавить занятие</button>
-        <button class="secondary-action" type="button" data-feedback-undo ${feedbackState.editorUndo ? "" : "disabled"}><i data-lucide="undo-2"></i>Отменить</button>
-        <button class="primary-action" type="submit">Сохранить расписание</button></div>
+        <button class="secondary-action" type="button" data-feedback-add-row ${active.some((row) => row.lesson != null) ? "" : "disabled"}><i data-lucide="copy-plus"></i>Добавить повтор</button>
+        <button class="secondary-action" type="button" data-feedback-undo ${feedbackState.editorUndo ? "" : "disabled"} title="Отменить последнее изменение"><i data-lucide="undo-2"></i>Отменить</button>
+        <button class="primary-action" type="submit"><i data-lucide="check"></i>Сохранить</button>
+      </div>
     </form>
     <dialog id="feedbackRepeatDialog" class="feedback-repeat-dialog">
       <form id="feedbackRepeatForm"><h3>Добавить повторение</h3>
@@ -539,18 +604,28 @@ function feedbackScheduleEditorMarkup() {
         <label>Какое занятие повторить?<select name="repeatRow" required>${editor.rows.filter((row) => !row.skipped && row.lesson != null).map((row) => `<option value="${escapeHtml(row.id)}" ${row.id === feedbackState.rowId ? "selected" : ""}>№${row.number} · ${feedbackDateLabel(row.date)} · ${escapeHtml(feedbackRowTopic(editor.course, row))}</option>`).join("")}</select></label>
         <div class="feedback-schedule-actions"><button type="button" class="secondary-action" data-feedback-close-repeat>Отмена</button><button type="submit" class="primary-action">Добавить повторение</button></div>
       </form>
-    </dialog>
-    <details class="feedback-series-settings"><summary><i data-lucide="calendar-days"></i>Заполнить даты <span>По дням недели или с интервалом</span><i data-lucide="chevron-down"></i></summary>
-      <form id="feedbackSeriesForm" data-group="${escapeHtml(feedbackState.group)}"><label>Первая дата<input name="startDate" type="date" min="2000-01-01" max="2100-12-31" value="${editor.rows[0]?.date || feedbackToday()}" required></label>
-        <label>Первый материал<input name="firstLesson" type="number" min="1" max="${feedbackState.catalog[editor.course].length}" value="1" required></label>
-        <label>Первый номер<input name="firstNumber" type="number" min="1" max="999" value="1" required></label>
-        <label>Количество занятий<input name="count" type="number" min="1" max="${feedbackState.catalog[editor.course].length}" value="${feedbackState.catalog[editor.course].length}" required></label>
-        <label>Как идут занятия<select name="pattern"><option value="interval" ${cadence.kind === "interval" ? "selected" : ""}>По интервалу</option><option value="weekdays" ${cadence.kind === "weekdays" ? "selected" : ""}>По дням недели</option></select></label>
-        <label data-feedback-interval>Интервал, дней<input name="interval" type="number" min="1" max="60" value="${cadence.interval || 7}" required></label>
-        <fieldset class="feedback-weekdays" data-feedback-weekdays hidden><legend>Дни занятий</legend>${[[1,"Пн"],[2,"Вт"],[3,"Ср"],[4,"Чт"],[5,"Пт"],[6,"Сб"],[0,"Вс"]].map(([day,label]) => `<label><input type="checkbox" name="weekdays" value="${day}" ${cadence.weekdays?.includes(day) ? "checked" : ""}><span>${label}</span></label>`).join("")}</fieldset>
-        <output class="feedback-series-preview" aria-live="polite"></output>
-        <button class="secondary-action" type="submit">Заполнить таблицу</button></form>
-    </details>`;
+    </dialog>`;
+}
+
+function feedbackFilterSchedule(query) {
+  const input = qs("#feedbackScheduleSearch");
+  const list = qs(".feedback-schedule-table-wrap");
+  if (!input || !list) return;
+  if (input.value !== query) input.value = query;
+  const needle = query.trim().toLocaleLowerCase("ru").replaceAll("ё", "е");
+  const number = needle.match(/^№?\s*(\d+)$/);
+  let count = 0;
+  const editor = feedbackState.editor;
+  qsa("[data-feedback-schedule-row]").forEach((item, index) => {
+    const row = editor.rows[index];
+    const matchesText = () => [feedbackRowTopic(editor.course, row), row.date, row.date.split("-").reverse().join("."),
+      feedbackDateLabel(row.date), feedbackScheduleDay(row.date), row.repeat && "повтор", row.skipped && "пропуск"]
+      .filter(Boolean).join(" ").toLocaleLowerCase("ru").replaceAll("ё", "е").includes(needle);
+    item.hidden = Boolean(needle) && !(number ? Number(number[1]) === row.number : matchesText());
+    if (!item.hidden) count++;
+  });
+  list.querySelector(".feedback-no-matches").hidden = count > 0;
+  list.scrollTop = 0;
 }
 
 function feedbackCaptureSchedule() {
@@ -571,25 +646,33 @@ function feedbackShowScheduleStatus() {
   const panel = qs("#feedbackScheduleSettings");
   if (!panel) return;
   panel.classList.toggle("is-dirty", feedbackState.editorDirty);
+  const undo = panel.querySelector("[data-feedback-undo]");
+  if (undo) undo.disabled = !feedbackState.editorUndo;
   const indicator = panel.querySelector("[data-feedback-dirty]");
   if (indicator) indicator.hidden = !feedbackState.editorDirty;
 }
 
-function feedbackCenterLesson() {
+function feedbackCenterLesson(rowId = feedbackState.rowId) {
   const table = qs(".feedback-schedule-table-wrap");
-  const row = table?.querySelector("tr.is-selected");
+  if (!table) return;
+  const rows = [...table.querySelectorAll("[data-feedback-schedule-row]")];
+  const row = rows.find((element) => element.dataset.feedbackScheduleRow === rowId) || rows.find((element) => !element.classList.contains("feedback-disabled-row"));
   if (!row) return;
   const top = row.getBoundingClientRect().top - table.getBoundingClientRect().top;
   table.scrollTop += top - Math.max(0, (table.clientHeight - row.offsetHeight) / 2);
-  const bottom = row.getBoundingClientRect().bottom;
-  const margin = window.matchMedia("(max-width: 1024px)").matches ? 92 : 24;
-  if (bottom > window.innerHeight - margin) {
-    window.scrollBy({ top: bottom + margin - window.innerHeight, behavior: "instant" });
-  }
+  const bounds = row.getBoundingClientRect();
+  const start = qs("#feedbackScheduleSettings > .feedback-inline-actions").getBoundingClientRect().bottom;
+  const end = Math.min(window.innerHeight, qs("#feedbackScheduleForm .feedback-schedule-actions").getBoundingClientRect().top);
+  const offset = bounds.bottom > end ? bounds.bottom - end + 4 : Math.min(0, bounds.top - start);
+  if (offset) window.scrollBy({ top: offset, behavior: "instant" });
 }
 
-function feedbackRedrawEditor() {
+function feedbackRedrawEditor({ keepSearch = false } = {}) {
+  const search = keepSearch && qs("#feedbackScheduleSearch")?.value;
+  const top = qs(".feedback-schedule-table-wrap")?.scrollTop || 0;
   qs("#feedbackScheduleEditor").innerHTML = feedbackScheduleEditorMarkup();
+  if (search) feedbackFilterSchedule(search);
+  feedbackState.ui.tableScroll = top;
   feedbackRestoreUi();
   refreshIcons();
   feedbackPersist();
@@ -788,18 +871,21 @@ document.addEventListener("submit", async (event) => {
       const values = new FormData(event.target);
       const editor = feedbackCaptureSchedule();
       const rows = feedbackSeries(editor.course, values.get("startDate"), values.get("firstLesson"), values.get("firstNumber"), values.get("count"), values.get("interval"), feedbackState.catalog, values.get("pattern") === "weekdays" ? values.getAll("weekdays") : null);
-      if (!await requestConfirmation({ title: "Заменить таблицу занятий?", message: "Индивидуальные даты и выбранные материалы в таблице будут заменены. Сохранённое расписание изменится только после нажатия «Сохранить расписание».", confirmLabel: "Заполнить таблицу", cancelLabel: "Оставить таблицу" })) return;
+      if (!await requestConfirmation({ title: "Составить новое расписание?", message: "Новые даты и темы заменят все занятия группы, в том числе повторы и свои темы. После проверки нажмите «Сохранить».", confirmLabel: "Применить даты", cancelLabel: "Оставить как есть" })) return;
       const cadence = values.get("pattern") === "weekdays" ? { kind: "weekdays", weekdays: values.getAll("weekdays").map(Number) }
         : { kind: "interval", interval: Number(values.get("interval")) };
+      feedbackState.ui.seriesOpen = false;
       feedbackState.editorUndo = structuredClone(editor); feedbackState.editor = { ...editor, rows, cadence }; feedbackState.editorDirty = true; feedbackRedrawEditor();
     } else if (event.target.id === "feedbackRepeatForm") {
       const editor = feedbackCaptureSchedule();
       feedbackValidateSchedule(editor, feedbackState.catalog);
-      const next = feedbackInsertRepeat(editor, new FormData(event.target).get("repeatRow"));
+      const sourceId = new FormData(event.target).get("repeatRow");
+      const next = feedbackInsertRepeat(editor, sourceId);
       feedbackValidateSchedule(next, feedbackState.catalog);
       qs("#feedbackRepeatDialog").close();
       feedbackState.editorUndo = structuredClone(editor);
       feedbackState.editor = next; feedbackState.editorDirty = true; feedbackRedrawEditor();
+      feedbackCenterLesson(next.rows[next.rows.findIndex((row) => row.id === sourceId) + 1].id);
     }
   } catch (error) { showNotice(error.message, "danger"); }
 });
@@ -814,6 +900,7 @@ document.addEventListener("change", async (event) => {
     if (!await feedbackChangeGroup(feedbackState.group, event.target.value)) event.target.value = feedbackState.rowId;
     return;
   }
+  if (event.target.id === "feedbackScheduleSearch") return;
   if (event.target.closest("#feedbackScheduleForm")) {
     if (event.target.name === "course") {
       try {
@@ -833,7 +920,7 @@ document.addEventListener("change", async (event) => {
           : feedbackToggleLesson(before, event.target.closest("[data-feedback-schedule-row]").dataset.feedbackScheduleRow, event.target.checked);
         feedbackValidateSchedule(next, feedbackState.catalog);
         feedbackState.editorUndo = before;
-        feedbackState.editor = next; feedbackState.editorDirty = true; feedbackRedrawEditor();
+        feedbackState.editor = next; feedbackState.editorDirty = true; feedbackRedrawEditor({ keepSearch: true });
       } catch (error) { showNotice(error.message, "danger"); feedbackRedrawEditor(); }
       return;
     }
@@ -847,8 +934,16 @@ document.addEventListener("change", async (event) => {
     }
     feedbackState.editorDirty = true;
     feedbackState.editor = feedbackCaptureSchedule();
-    if (event.target.name === "lesson") feedbackRedrawEditor();
+    if (event.target.name === "lesson") {
+      const id = event.target.closest("[data-feedback-schedule-row]").dataset.feedbackScheduleRow;
+      feedbackRedrawEditor();
+      feedbackCenterLesson(id);
+    }
+    if (event.target.name === "number") {
+      qs("[data-feedback-jump] span").textContent = `К уроку №${feedbackScheduleAnchor(feedbackState.editor)?.number || ""}`;
+    }
     if (event.target.name === "date") {
+      event.target.closest(".feedback-row-date").querySelector("span").textContent = feedbackScheduleDay(event.target.value);
       qs('#feedbackScheduleForm [name="firstDate"]').value = feedbackState.editor.rows.find((row) => !row.skipped).date;
     }
   }
@@ -884,11 +979,24 @@ document.addEventListener("change", async (event) => {
   }
 });
 
+// Group typing in one field into one undo step.
+let feedbackEditedField = null;
+document.addEventListener("focusout", (event) => {
+  if (feedbackEditedField === event.target) feedbackEditedField = null;
+});
 document.addEventListener("input", (event) => {
   if (!canAccessFeedback() || feedbackState.scheduleSaving) return;
+  if (event.target.id === "feedbackScheduleSearch") {
+    feedbackFilterSchedule(event.target.value);
+    return;
+  }
   if (event.target.closest("#feedbackScheduleForm")) {
     if (["firstDate", "skipped", "course"].includes(event.target.name)) return;
     if (event.target.name === "date" && event.target.closest("[data-feedback-schedule-row]").dataset.feedbackScheduleRow === feedbackState.editor.rows.find((row) => !row.skipped)?.id) return;
+    if (feedbackEditedField !== event.target) {
+      feedbackState.editorUndo = structuredClone(feedbackState.editor);
+      feedbackEditedField = event.target;
+    }
     feedbackState.editorDirty = true; feedbackState.editor = feedbackCaptureSchedule();
   }
   if (event.target.id === "feedbackText") {
@@ -932,9 +1040,12 @@ document.addEventListener("click", async (event) => {
     } else if ("feedbackRebuild" in data) {
       qs("#feedbackComposeForm").requestSubmit();
     } else if ("feedbackJump" in data) {
-      const row = qs("#feedbackScheduleForm .is-selected");
-      if (row) row.scrollIntoView({ block: "center" });
-      else showNotice("Выбранного занятия уже нет в таблице");
+      feedbackFilterSchedule("");
+      const active = feedbackScheduleAnchor(feedbackState.editor);
+      if (active) feedbackCenterLesson(active.id);
+    } else if ("feedbackResetSearch" in data) {
+      feedbackFilterSchedule("");
+      qs("#feedbackScheduleSearch")?.focus({ preventScroll: true });
     } else if ("feedbackBack" in data || "feedbackContinue" in data) {
       if ("feedbackContinue" in data && !feedbackReadForm(true)) return;
       feedbackState.stage = "feedbackContinue" in data || feedbackState.stage === "result" ? "content" : "lesson";
@@ -1000,8 +1111,9 @@ document.addEventListener("click", async (event) => {
       feedbackState.editorUndo = structuredClone(editor);
       feedbackState.editor = feedbackAppendLesson(editor);
       feedbackState.editorDirty = true; feedbackRedrawEditor();
+      feedbackCenterLesson(feedbackState.editor.rows.at(-1).id);
       const input = qs('[data-feedback-schedule-row]:last-child [name="topic"]');
-      input?.scrollIntoView({ block: "nearest" }); input?.focus(); input?.select();
+      input?.focus({ preventScroll: true }); input?.select();
     } else if ("feedbackAddRow" in data) {
       const editor = feedbackCaptureSchedule();
       feedbackValidateSchedule(editor, feedbackState.catalog);
@@ -1049,6 +1161,7 @@ function feedbackUpdateSeriesControls() {
 
 for (const type of ["input", "change"]) document.addEventListener(type, (event) => {
   if (!canAccessFeedback() || !event.target.closest("#feedbackWorkspace")) return;
+  if (event.target.id === "feedbackScheduleSearch") return;
   if (event.target.closest("#feedbackScheduleForm")) feedbackShowScheduleStatus();
   if (event.type === "input" && event.target.closest("#feedbackComposeForm")) {
     const field = event.target.name;
@@ -1072,11 +1185,19 @@ document.addEventListener("toggle", (event) => {
   feedbackCaptureUi(); feedbackPersist();
 }, true);
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && event.target.id === "feedbackScheduleSearch") {
+    event.preventDefault();
+    qs("[data-feedback-schedule-row]:not([hidden]) [name=date]")?.focus();
+    return;
+  }
   if (event.key === "Enter" && event.target.matches('#feedbackAttendance [name="extraAbsent"]')) {
     event.preventDefault();
     event.target.blur();
   }
 });
+document.addEventListener("invalid", (event) => {
+  if (event.target.closest("[data-feedback-schedule-row][hidden]")) feedbackFilterSchedule("");
+}, true);
 let feedbackScrollTimer;
 document.addEventListener("scroll", () => {
   if (state.view !== "feedback" || !feedbackState.restored || feedbackState.restoringUi) return;

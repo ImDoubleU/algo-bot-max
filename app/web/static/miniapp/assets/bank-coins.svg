@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="236" height="186" viewBox="0 0 236 186">
+  <defs>
+    <linearGradient id="rim">
+      <stop stop-color="#ffb400"/><stop offset=".13" stop-color="#fff181"/>
+      <stop offset=".36" stop-color="#ffba11"/><stop offset=".67" stop-color="#e78200"/>
+      <stop offset=".9" stop-color="#ffda3d"/><stop offset="1" stop-color="#ffa402"/>
+    </linearGradient>
+    <linearGradient id="gold" x2=".4" y2="1">
+      <stop stop-color="#fffac4"/><stop offset=".4" stop-color="#ffe766"/>
+      <stop offset=".8" stop-color="#ffb721"/><stop offset="1" stop-color="#ffe784"/>
+    </linearGradient>
+    <linearGradient id="face" x2=".6" y2="1">
+      <stop stop-color="#fff"/><stop offset=".6" stop-color="#faf5ff"/><stop offset="1" stop-color="#dbcaf9"/>
+    </linearGradient>
+    <linearGradient id="type" x2=".4" y2="1">
+      <stop stop-color="#a264ff"/><stop offset="1" stop-color="#5a20be"/>
+    </linearGradient>
+    <g id="coin">
+      <path d="M-43 0v10a43 13 0 0 0 86 0V0Z" fill="#b86604"/>
+      <path d="M-43 0v8a43 13 0 0 0 86 0V0Z" fill="url(#rim)"/>
+      <ellipse rx="43" ry="13" fill="url(#gold)" stroke="#ffed87" stroke-width="1.4"/>
+      <ellipse rx="35" ry="9" fill="#ffc033" stroke="#f4a61b" stroke-width="2"/>
+    </g>
+    <path id="star" d="M0-15Q2-2 14 0Q2 2 0 15Q-2 2-14 0Q-2-2 0-15"/>
+    <path id="ac" fill-rule="evenodd" d="M-39 16-26-16h13L0 16h-11l-2-6h-13l-2 6ZM-23 3h7l-3.5-11Z M36-7l-9 4a8 8 0 1 0 0 7l9 4a18 18 0 1 1 0-15Z"/>
+  </defs>
+  <ellipse cx="124" cy="158" rx="96" ry="13" fill="#351078" opacity=".34"/>
+  <use href="#coin" x="160" y="130"/><use href="#coin" x="158" y="118"/>
+  <use href="#coin" x="163" y="106"/><use href="#coin" x="159" y="94"/>
+  <use href="#coin" x="161" y="82"/><use href="#coin" x="156" y="70"/>
+  <use href="#coin" x="160" y="58"/><use href="#coin" x="160" y="46"/>
+  <use href="#coin" x="110" y="144"/><use href="#coin" x="106" y="132"/>
+  <use href="#coin" x="112" y="120"/>
+  <g transform="translate(78 92) rotate(-17)">
+    <ellipse cx="8" cy="5" rx="52" ry="56" fill="url(#rim)" stroke="#e68609" stroke-width="2"/>
+    <ellipse rx="52" ry="56" fill="url(#gold)" stroke="#fff299" stroke-width="2"/>
+    <ellipse rx="44" ry="48" fill="#e08a09" stroke="#ffe67d" stroke-width="2"/>
+    <ellipse cy="2" rx="43" ry="46" fill="url(#face)"/>
+    <ellipse cy="2" rx="39" ry="42" stroke="#e4b23d" stroke-dasharray="1.5 4" stroke-width="2.4" fill="none"/>
+    <g transform="scale(.86 .98)">
+      <use href="#ac" y="4" fill="#cab6e7"/><use href="#ac" y="2" fill="#46168d"/><use href="#ac" fill="url(#type)"/>
+      <use href="#star" transform="translate(0 -26) scale(.5)" fill="#ffb400"/>
+      <use href="#star" transform="translate(0 28) scale(.5)" fill="#ffb400"/>
+    </g>
+  </g>
+  <use href="#star" transform="translate(52 24) rotate(12)" fill="#fff"/>
+  <use href="#star" transform="translate(203 19) scale(.8)" fill="#ffe45f"/>
+  <use href="#star" transform="translate(212 135) rotate(12)" fill="#fff"/>
+  <use href="#star" transform="translate(22 145) scale(.55)" fill="#ffdc37"/>
+  <circle cx="87" cy="19" r="3" fill="#e6c6ff"/>
+  <circle cx="218" cy="68" r="4" fill="#f3deff"/>
+</svg>
