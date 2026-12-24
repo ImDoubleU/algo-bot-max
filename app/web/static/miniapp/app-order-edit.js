@@ -152,7 +152,7 @@ async function openOrderItemEditor(trigger) {
     }
     const stock = sourceWarehouse ? ` (${sourceWarehouse.stock} шт.)` : "";
     if (sourceWarehouse?.reserved > item.quantity) {
-      return `Обнулим остаток на складе «${originalWarehouse}», кроме уже собранных товаров. Резервы других заказов сохранятся. Проверьте их.`;
+      return `Из остатка на складе «${originalWarehouse}»${stock} сохраним только уже собранные товары. Резервы других заказов останутся. Проверьте их.`;
     }
     return `Обнулим весь остаток этого товара${stock} на складе «${originalWarehouse}».`;
   }
