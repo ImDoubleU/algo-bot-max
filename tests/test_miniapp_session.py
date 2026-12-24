@@ -119,6 +119,16 @@ async def child_session_setup(db):
     return tenant, student, child
 
 
+async def test_unlinked_session_explains_direct_invites_without_role_selection(db_session):
+    tenant, _, _ = await child_session_setup(db_session)
+    session = await get_miniapp_session(db_session, max_user_id=9093, tenant_slug=tenant.slug)
+    assert not session.has_access and session.access_reason == "not_linked"
+    assert "из письма или сообщения школы" in session.access_message
+    assert "QR-код" in session.access_message
+    assert "Сотруднику" in session.access_message
+    assert "Я родитель" not in session.access_message
+
+
 async def test_child_pending_session_unlocks_after_parent_without_rebinding(db_session):
     tenant, student, child = await child_session_setup(db_session)
     session = await get_miniapp_session(db_session, max_user_id=9091, tenant_slug=tenant.slug)

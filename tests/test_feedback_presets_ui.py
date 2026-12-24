@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta
 
 from tests.test_feedback_workspace_ui import feedback_browser as _feedback_browser
 from tests.test_feedback_workspace_ui import feedback_page as _feedback_page
+from tests.test_feedback_workspace_ui import open_feedback_schedule
 
 feedback_browser = _feedback_browser
 feedback_page = _feedback_page
@@ -28,8 +29,9 @@ def test_group_click_picks_latest_past_lesson_and_generates_preset(feedback_page
     page.locator(".feedback-student-chips label").first.click()
     assert "Мои подробности урока" in page.locator("#feedbackText").input_value()
     assert page.locator("[data-feedback-copy]").is_enabled()
+    assert not page.locator('#feedbackWorkspace [name="coins"]').count()
+    open_feedback_schedule(page)
     assert not page.locator('#feedbackScheduleForm [name="mode"]').count()
-    assert not page.locator('#feedbackComposeForm [name="coins"]').count()
 
 
 def test_weekday_reflow_validation_and_repeat_sources(feedback_page):
@@ -64,6 +66,7 @@ def test_custom_individual_group_and_mobile_picker_survive_reload(feedback_page)
     page = feedback_page
     page.set_viewport_size({"width": 390, "height": 844})
     page.clock.install(time=datetime.fromisoformat("2026-10-18T12:00:00+03:00"))
+    open_feedback_schedule(page)
     page.locator("[data-feedback-add-group]:visible").click()
     form = page.locator("#feedbackGroupForm")
     form.locator('[name="name"]').fill("Индивидуально: Маша, сб 11:00")
@@ -78,8 +81,7 @@ def test_custom_individual_group_and_mobile_picker_survive_reload(feedback_page)
     assert "астрокоины" not in page.locator("#feedbackText").input_value().lower()
     assert page.locator("#feedbackActiveLesson").is_visible()
     assert page.locator(".feedback-weeks").is_hidden()
-    assert page.locator(".feedback-student-chips label").count() == 2
-    page.locator(".feedback-generate").click()
+    assert page.locator(".feedback-student-chips label:visible").count() == 2
     page.locator("#feedbackText").fill("Свой текст для Маши")
     row_id = page.evaluate("feedbackState.rowId")
     next_row = page.evaluate("feedbackSchedule(feedbackState.group).rows[3].id")
@@ -92,7 +94,7 @@ def test_custom_individual_group_and_mobile_picker_survive_reload(feedback_page)
     page.reload(wait_until="networkidle")
     assert page.evaluate("feedbackState.mode") == "individual"
     assert page.locator("#feedbackText").input_value() == "Свой текст для Маши"
-    assert page.locator(".feedback-student-chips label").count() == 2
+    assert page.locator(".feedback-student-chips label:visible").count() == 2
 
 
 def test_unknown_course_does_not_block_other_groups_or_manual_assignment(feedback_page):
@@ -115,7 +117,7 @@ def test_unknown_course_does_not_block_other_groups_or_manual_assignment(feedbac
 def test_schedule_save_preserves_edited_message_on_same_lesson(feedback_page):
     page = feedback_page
     page.locator("#feedbackText").fill("Отредактированная ОС")
-    page.locator(".feedback-schedule-settings > summary").click()
+    open_feedback_schedule(page)
     dates = page.locator('[data-feedback-schedule-row] [name="date"]')
     earlier = date.fromisoformat(dates.nth(2).input_value()) - timedelta(days=1)
     dates.nth(3).fill(earlier.isoformat())

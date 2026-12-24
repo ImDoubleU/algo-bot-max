@@ -1,5 +1,5 @@
 const supportState = {
-  owner: false, tab: "faq", files: [], photoIds: [], requestId: "", saving: false,
+  owner: false, intakeEnabled: false, tab: "faq", files: [], photoIds: [], requestId: "", saving: false,
   items: [], total: 0, offset: 0, filter: "", search: "", sequence: 0,
   imageUrls: new Map(), openTickets: new Set(), loaded: false,
   focusBefore: null, unsaved: new Map(),
@@ -39,6 +39,7 @@ function supportSetRole(role) {
 }
 
 function supportOpenForm() {
+  if (!supportState.intakeEnabled) return;
   const form = qs("#supportForm");
   if (!supportState.requestId) supportState.requestId = crypto.randomUUID();
   if (!form.elements.first_name.value && !form.elements.message.value) {
@@ -86,7 +87,7 @@ function supportAddPhotos(files) {
 
 async function supportSubmit(event) {
   event.preventDefault();
-  if (supportState.saving) return;
+  if (supportState.saving || !supportState.intakeEnabled) return;
   const form = event.currentTarget;
   if (!form.reportValidity()) return;
   const fields = Object.fromEntries(new FormData(form));
@@ -431,13 +432,19 @@ async function supportDeleteTicket(id) {
 }
 
 async function supportLoadContext(strict = false) {
-  if (apiContext.demoMode) return;
   try {
-    const context = await supportApi("/context"); supportState.owner = context.inbox_enabled;
+    const context = apiContext.demoMode ? { intake_enabled: true } : await supportApi("/context");
+    supportState.owner = context.inbox_enabled === true;
+    supportState.intakeEnabled = context.intake_enabled === true;
     qs("#supportInboxTab").hidden = !supportState.owner;
   } catch (error) {
-    // Ordinary navigation keeps the report form available even during an outage.
+    supportState.intakeEnabled = false;
     if (strict === true) throw error;
+  } finally {
+    qsa("[data-support-open], [data-help-support]").forEach((button) => {
+      button.hidden = !supportState.intakeEnabled;
+    });
+    if (!supportState.intakeEnabled && !qs("#supportDialog").hidden) supportCloseForm();
   }
 }
 

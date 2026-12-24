@@ -9,11 +9,7 @@ from uuid import UUID
 from sqlalchemy import and_, exists, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot.keyboards import (
-    build_miniapp_url,
-    inline_keyboard_with_main_menu,
-    miniapp_button,
-)
+from app.bot.keyboards import build_miniapp_url, miniapp_keyboard
 from app.bot.max_client import MaxApiClient
 from app.core.config import get_settings, is_placeholder
 from app.models.account import MaxAccount
@@ -455,8 +451,7 @@ async def send_school_broadcast(
             tenant_slug=context.tenant.slug,
             view="dashboard",
         )
-        rows = [[miniapp_button("Открыть Algo MAX", miniapp_url)]] if miniapp_url else []
-        attachments = inline_keyboard_with_main_menu(rows)
+        attachments = miniapp_keyboard("Открыть Algo MAX", miniapp_url)
         if image_url:
             attachments.insert(0, {"type": "image", "payload": {"url": image_url}})
         try:

@@ -19,6 +19,7 @@ from app.models.tenant import City, Partner, Tenant, Venue
 from app.services.access import normalize_contact_id, normalize_student_code
 from app.services.bank import bank_local_date, close_bank_deposit_for_inactive_student
 from app.services.crm_import import CrmStudentRow
+from app.services.order_teacher_sync import sync_orders_for_student_teacher
 
 
 class CrmSyncError(RuntimeError):
@@ -506,6 +507,7 @@ async def upsert_crm_student_rows(
         student.status = student_status
 
         await db.flush()
+        await sync_orders_for_student_teacher(db, student=student)
         db.add(
             StudentHistoryEvent(
                 tenant_id=tenant.id,

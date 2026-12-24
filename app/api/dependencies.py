@@ -65,7 +65,7 @@ async def get_miniapp_identity(
                     binding_request_id())
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Откройте личный кабинет из меню бота",
+            detail="Откройте мини-приложение в MAX.",
         )
     try:
         result = verify_miniapp_token(token)

@@ -1,0 +1,125 @@
+/* Switch groups without pushing the message below a long list. */
+.feedback-group-grid {
+  display: flex; gap: 8px; overflow-x: auto; min-width: 0; max-width: 100%;
+  scrollbar-width: thin; scrollbar-color: #c8bde2 transparent;
+}
+.feedback-group-grid { flex: 1; }
+#feedbackWorkspace .feedback-group-card {
+  justify-content: flex-start; text-align: left; min-width: 0; flex: 0 0 min(255px, 100%);
+  border: 1px solid var(--fb-border); background: #fff; color: var(--ink); padding: 9px 12px; border-radius: 12px; gap: 10px;
+}
+.feedback-group-card > span:first-of-type { min-width: 0; flex: 1; }
+.feedback-group-card strong, .feedback-group-card small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.feedback-group-card small { margin-top: 3px; font-weight: 450; color: var(--fb-subtle); font-size: 12px; }
+.feedback-group-size { padding: 2px 6px; min-width: 22px; background: #f3f1f8; border-radius: 8px; text-align: center; font-size: 12px; }
+#feedbackWorkspace .feedback-group-card.is-active { background: var(--brand-purple); color: white; border-color: var(--brand-purple); }
+.feedback-group-card.is-active small { color: #f2eaff; }
+.feedback-group-card.is-active .feedback-group-size { background: #ffffff30; }
+#feedbackWorkspace :is(.feedback-group-card, .feedback-weeks button):focus-visible { outline-offset: -3px; }
+#feedbackWorkspace :is(.feedback-group-card, .feedback-weeks button):hover { border-color: #996fdb; }
+/* Schedule and group dialogs */
+.feedback-schedule-settings { scroll-margin-block-start: 4px; }
+.feedback-schedule-settings > .feedback-inline-actions {
+  position: sticky; top: 68px; z-index: 2; background: var(--page); padding-block: 6px;
+}
+#feedbackScheduleEditor { margin: 0; }
+.feedback-schedule-title h2 { overflow-wrap: anywhere; }
+[data-feedback-dirty] { color: #8a5700; font-size: 13px; }
+.feedback-schedule-header, #feedbackSeriesForm {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(185px, 1fr); align-items: end; gap: 12px;
+}
+.feedback-schedule-header.has-format, #feedbackSeriesForm { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#feedbackScheduleForm, .feedback-repeat-dialog form { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+#feedbackWorkspace .feedback-table-hint p { flex: 1 1 340px; font-size: 13px; }
+.feedback-schedule-table-wrap { max-height: min(460px, 48vh); overflow: auto; border: 1px solid var(--fb-border); border-radius: 12px; }
+.feedback-schedule-table { width: 100%; table-layout: fixed; border-spacing: 0; border-collapse: separate; font-size: 13px; }
+.feedback-schedule-table th { position: sticky; top: 0; z-index: 1; background: #f1eef9; color: #534866; }
+.feedback-schedule-table th, .feedback-schedule-table td { text-align: left; padding: 8px; }
+.feedback-schedule-table th:nth-child(1) { width: 88px; }
+.feedback-schedule-table th:nth-child(2) { width: 166px; }
+.feedback-schedule-table th:nth-child(4) { width: 108px; }
+.feedback-schedule-table th:nth-child(5) { width: 80px; }
+.feedback-schedule-table th:last-child { width: 58px; }
+.feedback-schedule-table :is(td,th):nth-child(5), .feedback-schedule-table td:last-child { text-align: center; }
+.feedback-schedule-table td { border-top: 1px solid #eeebf5; }
+.feedback-schedule-table tr { scroll-margin-block: 42px; }
+.feedback-schedule-table tr.is-selected { background: var(--fb-tint); }
+.feedback-schedule-table tr.is-selected td:first-child { box-shadow: inset 3px 0 var(--brand-purple); }
+.feedback-schedule-table tr.feedback-disabled-row { background: #e8e6ed; }
+#feedbackWorkspace .feedback-disabled-row :is(input:not([type=checkbox]), select) { color: #726d7b; background: #f3f2f6; }
+#feedbackWorkspace .feedback-row-enabled label { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.feedback-row-enabled span { display: none; }
+.feedback-new-material { color: var(--fb-subtle); }
+#feedbackWorkspace .feedback-schedule-table [name=topic] { margin-top: 6px; }
+#feedbackWorkspace .feedback-row-delete button { min-width: 40px; min-height: 40px; border: 0; background: transparent; color: #827990; }
+#feedbackWorkspace .feedback-row-delete button:hover { color: #aa2345; background: #ffeef3; }
+.feedback-schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
+#feedbackScheduleForm [data-feedback-undo] { margin-right: auto; }
+#feedbackWorkspace .feedback-series-settings summary {
+  width: 100%; justify-content: flex-start; min-height: 42px;
+}
+:is(.feedback-message-settings,.feedback-series-settings) summary svg:last-child { margin-left: auto; }
+.feedback-series-settings { border-top: 1px solid var(--fb-border); padding-top: 8px; }
+.feedback-series-settings summary span { color: var(--fb-subtle); font-weight: 400; font-size: 13px; }
+#feedbackSeriesForm { margin-top: 12px; }
+.feedback-weekdays { display: flex; gap: 6px; min-width: 0; grid-column: 1 / -1; margin: 0; border: 0; padding: 0; }
+.feedback-weekdays legend { font-weight: 650; font-size: 13px; margin-bottom: 6px; }
+.feedback-weekdays span { min-height: 44px; width: 100%; min-width: 44px; }
+.feedback-weekdays input:checked + span { background: var(--brand-purple); color: white; }
+.feedback-series-preview { grid-column: 1 / -1; color: var(--fb-subtle); font-size: 14px; }
+.feedback-repeat-dialog {
+  width: min(520px, calc(100vw - 28px)); max-height: calc(100dvh - 32px); padding: 22px; background: white;
+  border: 1px solid var(--fb-border); border-radius: 18px; color: var(--ink); overflow: auto;
+}
+.feedback-repeat-dialog::backdrop { background: #21143385; }
+#feedbackWorkspace .feedback-repeat-dialog h3 { font-size: 20px; }
+
+@media (max-width: 1100px) {
+  #feedbackView { --fb-gap: 12px; }
+  #feedbackWorkspace .feedback-schedule-actions button { padding: 9px; font-size: 13px; }
+}
+@media (max-width: 940px) {
+
+
+  .feedback-schedule-header.has-format, #feedbackSeriesForm { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .feedback-assign-course { grid-template-columns: minmax(0,1fr); }
+  .feedback-schedule-table-wrap { border: 0; border-radius: 0; }
+  .feedback-schedule-table, .feedback-schedule-table td { display: block; min-width: 0; }
+  .feedback-schedule-table thead { display: none; }
+  .feedback-schedule-table tbody { display: grid; gap: 10px; }
+  .feedback-schedule-table tr {
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; align-items: center;
+    gap: 8px; padding: 10px; background: #faf9fc; border: 1px solid var(--fb-border); border-radius: 12px;
+  }
+  .feedback-schedule-table tr.is-selected { border-color: var(--brand-purple); }
+  .feedback-schedule-table tr.is-selected td:first-child { box-shadow: none; }
+  .feedback-schedule-table td { border: 0; padding: 0; }
+  .feedback-schedule-table td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 650; margin-bottom: 5px; }
+  .feedback-schedule-table td:nth-child(2) { grid-column: 2 / -1; }
+  .feedback-schedule-table td:nth-child(3) { grid-column: 1 / -1; }
+  .feedback-schedule-table .feedback-row-enabled { grid-row: 3; grid-column: 1 / 3; justify-self: start; }
+  .feedback-schedule-table .feedback-row-enabled span { display: inline; }
+  .feedback-schedule-table .feedback-row-kind { grid-row: 3; grid-column: 2; justify-self: end; }
+  .feedback-schedule-table .feedback-row-delete { grid-row: 3; grid-column: 3; }
+  .feedback-schedule-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  #feedbackScheduleForm [data-feedback-undo] { margin: 0; }
+}
+@media (max-width: 640px) {
+  .feedback-series-settings summary span { display: none; }
+  .feedback-fields, .feedback-schedule-header, .feedback-schedule-header.has-format { grid-template-columns: minmax(0,1fr); }
+  #feedbackWorkspace .feedback-schedule-actions button { padding: 8px 5px; }
+  .feedback-schedule-table tr { grid-template-columns: minmax(0, .6fr) minmax(0, 1fr) auto; }
+  .feedback-schedule-table .feedback-row-kind { display: none; }
+  .feedback-schedule-table .feedback-row-kind:has(.feedback-repeat-badge) { display: block; grid-column: 1 / -1; grid-row: 4; justify-self: start; }
+  .feedback-weekdays { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
+  .feedback-weekdays span { min-width: 0; padding: 5px 0; }
+  #feedbackSeriesForm { grid-template-columns: minmax(0,1fr); }
+  .feedback-repeat-dialog { padding: 16px; }
+}
+@media (max-width: 365px) {
+  .feedback-tabs svg, .feedback-schedule-actions svg { display: none; }
+
+  #feedbackWorkspace .feedback-schedule-actions { grid-template-columns: minmax(0,1fr); }
+  .feedback-schedule-table tr { grid-template-columns: minmax(0, .5fr) minmax(0, 1fr) auto; padding: 7px; }
+  #feedbackWorkspace .feedback-schedule-table input { padding-inline: 5px; }
+}

@@ -12,6 +12,7 @@ function studentHistoryChangedFields(fields) {
     crm_deal_id: "данные импорта",
     crm_uuid: "данные импорта",
     lms_student_id: "ID ученика",
+    parent_contact_ids: "ID родителя в CRM",
     first_name: "имя",
     last_name: "фамилия",
     birth_date: "дата рождения",
@@ -28,20 +29,20 @@ function studentHistoryCopy(event) {
   if (event.eventType === "created") {
     return {
       title: "Добавлен вручную",
-      detail: "Карточка ученика создана сотрудником школы.",
+      detail: "",
     };
   }
   if (event.eventType === "imported") {
     return {
-      title: "Добавлен в систему",
-      detail: "Данные ученика загружены из файла.",
+      title: "Добавлен из файла",
+      detail: "",
     };
   }
   if (event.eventType === "status_changed") {
     const from = studentRegistryStatus(event.fromStatus || "active").label;
     const to = studentRegistryStatus(event.toStatus).label;
     return {
-      title: `Статус изменен: ${to}`,
+      title: "Смена статуса",
       detail: `${from} → ${to}`,
     };
   }
@@ -53,10 +54,8 @@ function studentHistoryCopy(event) {
   }
   const changedFields = studentHistoryChangedFields(event.changedFields);
   return {
-    title: "Данные обновлены",
-    detail: changedFields.length
-      ? `Изменено: ${changedFields.join(", ")}.`
-      : "Файл загружен повторно, данные не изменились.",
+    title: changedFields.length ? "Данные обновлены" : "Повторный импорт",
+    detail: changedFields.length ? changedFields.join(", ") : "Без изменений",
   };
 }
 
@@ -68,7 +67,6 @@ function studentCreateEditor() {
         <span><i data-lucide="user-plus"></i></span>
         <div>
           <strong>Новый ученик</strong>
-          <small>Карточка ученика, родитель и доступ создаются одной операцией.</small>
         </div>
         <button class="icon-button" type="button" data-close-student-create title="Закрыть" aria-label="Закрыть">×</button>
       </div>
@@ -86,10 +84,7 @@ function studentCreateEditor() {
           <legend>Обучение</legend>
           <div class="student-create-fields">
             <label><span>ID ученика</span><input name="lms_student_id" maxlength="120" /></label>
-            <label><span>Группа</span><input name="group_name" maxlength="160" /></label>
-            <label><span>Курс</span><input name="course_name" maxlength="160" /></label>
-            <label><span>Площадка</span><input name="venue_name" maxlength="160" /></label>
-            <label><span>Преподаватель</span><input name="teacher_name" maxlength="160" /></label>
+            ${studentTrainingFields("student-create")}
           </div>
         </fieldset>
         <fieldset class="student-create-section">
@@ -254,8 +249,6 @@ async function createAdminStudent(event) {
         last_name: lastName,
         birth_date: String(data.get("birth_date") || "") || null,
         lms_student_id: String(data.get("lms_student_id") || "").trim() || null,
-        crm_deal_id: String(data.get("crm_deal_id") || "").trim() || null,
-        crm_uuid: String(data.get("crm_uuid") || "").trim() || null,
         group_name: String(data.get("group_name") || "").trim() || null,
         course_name: String(data.get("course_name") || "").trim() || null,
         venue_name: String(data.get("venue_name") || "").trim() || null,
@@ -287,6 +280,14 @@ async function updateAdminStudent(event) {
   const form = event.target;
   const studentId = form.dataset.studentProfileForm || "";
   const data = new FormData(form);
+  const parentChanges = [...form.querySelectorAll("[data-parent-contact]:not([readonly])")]
+    .map(input => ({ previous_id: input.dataset.parentContact || null, contact_id: input.value.trim() }))
+    .filter(change => (change.previous_id || "") !== change.contact_id);
+  if (parentChanges.some(change => !change.contact_id || /[,;/~]/.test(change.contact_id))) {
+    showNotice("Укажите один ID родителя в каждом поле", "danger");
+    form.querySelector(".sp-ids").open = true;
+    return;
+  }
   const firstName = String(data.get("first_name") || "").trim();
   const lastName = String(data.get("last_name") || "").trim();
   if (!firstName || !lastName) {
@@ -302,13 +303,12 @@ async function updateAdminStudent(event) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         max_user_id: Number(apiContext.maxUserId),
+        parent_contact_changes: parentChanges.length ? parentChanges : undefined,
         tenant_slug: apiContext.tenantSlug || undefined,
         first_name: firstName,
         last_name: lastName,
         birth_date: String(data.get("birth_date") || "") || null,
         lms_student_id: String(data.get("lms_student_id") || "").trim() || null,
-        crm_deal_id: String(data.get("crm_deal_id") || "").trim() || null,
-        crm_uuid: String(data.get("crm_uuid") || "").trim() || null,
         group_name: String(data.get("group_name") || "").trim() || null,
         course_name: String(data.get("course_name") || "").trim() || null,
         venue_name: String(data.get("venue_name") || "").trim() || null,
@@ -318,6 +318,11 @@ async function updateAdminStudent(event) {
     });
     if (!response.ok) throw new Error(await parseApiError(response));
     applyAdminStudentRegistry(await response.json());
+    if (parentChanges.length) {
+      state.teacherInvitations.delete(studentId);
+      state.teacherInvitationsLoaded = false;
+    }
+    state.studentProfileTab = "overview";
     showNotice("Данные ученика сохранены");
     state.studentMutationSaving = "";
     renderStudentRegistry();
@@ -329,13 +334,87 @@ async function updateAdminStudent(event) {
   }
 }
 
+function studentFinancePanel(student, canManage) {
+  const id = escapeHtml(student.id);
+  return `<div class="sp-account-grid">
+    <section class="sp-wallet">
+      <div class="sp-wallet-art" aria-hidden="true"><b>А</b></div>
+      <h4><i data-lucide="wallet"></i>Личный счёт</h4>
+      <strong class="sp-money">${student.balance.toLocaleString("ru-RU")} <small>AC</small></strong>
+      <div class="sp-wallet-foot">
+        <span data-wallet-total>${studentBankTotalMarkup(student.id, student.balance)}</span>
+        ${canManage ? `<button type="button" class="sp-adjust" aria-controls="spAdjustment" aria-expanded="false">
+          <i data-lucide="pencil"></i>Изменить баланс
+        </button>` : ""}
+      </div>
+    </section>
+    ${canManage ? `<form class="student-balance-form" id="spAdjustment" data-student-balance-form="${id}" hidden>
+      <label><span>Новый баланс, AC</span>
+        <input id="spNewBalance" name="balance" type="number" min="0" max="10000000" inputmode="numeric" value="${student.balance}" required>
+      </label>
+      <label><span>Причина изменения</span><input name="comment" maxlength="500" placeholder="Необязательно"></label>
+      <div class="sp-adjust-actions">
+        <output for="spNewBalance" aria-live="polite">Без изменений</output>
+        <button class="secondary-action" data-cancel-adjustment type="button">Отмена</button>
+        <button class="primary-action" type="submit" disabled>Сохранить</button>
+      </div>
+    </form>` : ""}
+    <section class="student-bank-history" aria-label="Банк" data-student-bank-panel="${id}">
+      ${studentBankCardMarkup(student.id)}
+    </section>
+  </div>
+  <section class="sp-block student-ledger-history">
+    <h4><i data-lucide="arrow-left-right"></i>Последние операции</h4>
+    <div data-student-ledger-panel="${id}">${studentLedgerMarkup(student.id)}</div>
+  </section>`;
+}
+
+document.addEventListener("click", event => {
+  const button = event.target.closest(".sp-adjust, [data-cancel-adjustment]");
+  if (!button || state.studentMutationSaving) return;
+  const panel = button.closest(".sp-account-grid");
+  const toggle = panel.querySelector(".sp-adjust");
+  const form = panel.querySelector("form");
+  const open = form.hidden;
+  form.hidden = !open;
+  toggle.setAttribute("aria-expanded", String(open));
+  if (open) {
+    form.elements.balance.select();
+  } else {
+    form.reset();
+    previewStudentBalance(form);
+    toggle.focus({preventScroll:true});
+  }
+});
+
+function previewStudentBalance(form) {
+  const input = form.elements.balance;
+  const delta = input.valueAsNumber - Number(input.defaultValue);
+  const output = form.querySelector("output");
+  output.className = "";
+  if (!input.validity.valid) output.textContent = "От 0 до 10 000 000 AC";
+  else if (!delta) output.textContent = "Без изменений";
+  else {
+    output.className = delta > 0 ? "is-credit" : "is-debit";
+    output.textContent = `${delta > 0 ? "Начисление" : "Списание"} · ${Math.abs(delta).toLocaleString("ru-RU")} AC`;
+  }
+  form.querySelector('[type="submit"]').disabled = !input.validity.valid || !delta || Boolean(state.studentMutationSaving);
+}
+
+document.addEventListener("input", event => {
+  if (event.target.matches("[data-student-balance-form] [name=balance]")) {
+    previewStudentBalance(event.target.form);
+  }
+});
+
 async function updateAdminStudentBalance(event) {
   event.preventDefault();
   if (state.studentMutationSaving || !apiContext.maxUserId) return;
   const form = event.target;
   const studentId = form.dataset.studentBalanceForm || "";
   const data = new FormData(form);
-  const balance = Number(data.get("balance"));
+  const balance = form.elements.balance.valueAsNumber;
+  if (balance === Number(form.elements.balance.defaultValue)) return;
   if (!Number.isInteger(balance) || balance < 0 || balance > 10000000) {
     showNotice("Укажите итоговый баланс от 0 до 10 000 000 AC", "danger");
     return;
@@ -357,10 +436,13 @@ async function updateAdminStudentBalance(event) {
     });
     if (!response.ok) throw new Error(await parseApiError(response));
     applyAdminStudentRegistry(await response.json());
-    state.studentLedgerById.delete(studentId);
-    state.studentLedgerErrors.delete(studentId);
-    showNotice("Баланс ученика обновлен");
+    const updated = state.adminStudents.find(item => item.id === studentId);
+    const current = students.find(item => item.id === studentId);
+    if (current && updated) current.balance = updated.balance;
+    state.studentLedgerFilterById.set(studentId, "all");
+    showNotice("Баланс обновлён");
     renderStudentRegistry();
+    await Promise.all([loadStudentLedger(studentId, true), loadStudentBank(studentId, true)]);
   } catch (error) {
     showNotice(error.message || "Не удалось изменить баланс", "danger");
   } finally {
@@ -395,7 +477,7 @@ function studentLedgerMarkup(studentId) {
     `;
   }
   if (!state.studentLedgerById.has(normalizedStudentId)) {
-    return '<div class="student-ledger-state">Операции загрузятся после открытия карточки.</div>';
+    return '<div class="student-ledger-state">Загружаем операции…</div>';
   }
   const entries = state.studentLedgerById.get(normalizedStudentId) || [];
   const selectedFilter = state.studentLedgerFilterById.get(normalizedStudentId) || "all";
@@ -456,24 +538,28 @@ function studentProfileFact(label, value, description = "") {
 }
 
 function studentProfileChoice(name, label, value, choices, {
-  description = "", emptyLabel = "Не указано", idPrefix = "student-profile",
+  emptyLabel = "Не указано", idPrefix = "student-profile", restricted = false,
 } = {}) {
-  const options = [...new Set(choices.map((item) => String(item || "").trim()).filter(Boolean))]
-    .sort((left, right) => left.localeCompare(right, "ru"));
-  const manual = Boolean(value) && !options.includes(value);
+  const labels = new Map();
+  for (const raw of [value, ...choices]) {
+    const item = String(raw || "").trim();
+    const key = item.toLocaleLowerCase("ru");
+    if (item && item.length <= 160 && !labels.has(key)) labels.set(key, item);
+  }
+  const options = [...labels.values()].sort((a, b) => a.localeCompare(b, "ru", {numeric:true}));
+  const current = String(value || "").trim();
   const fieldId = `${idPrefix}-${name}`;
   return `<div class="student-choice-field">
-    <label class="student-choice-label" for="${fieldId}-${manual ? "input" : "list"}">${escapeHtml(label)}</label>
-    <select id="${fieldId}-list" data-student-profile-choice="${name}" data-last-option="${escapeHtml(manual ? "" : value || "")}" ${manual ? "hidden" : ""}>
-      <option value="" ${!value ? "selected" : ""}>${escapeHtml(emptyLabel)}</option>
-      ${options.map((item) => `<option value="${escapeHtml(item)}" ${item === value ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
-      <option value="__manual__" ${manual ? "selected" : ""}>Указать вручную</option>
+    <label class="student-choice-label" for="${fieldId}-list">${escapeHtml(label)}</label>
+    <select id="${fieldId}-list" data-student-profile-choice="${name}" data-last-option="${escapeHtml(current)}" ${restricted && idPrefix !== "student-bulk" ? "required" : ""}>
+      <option value="" ${!current ? "selected" : ""}>${escapeHtml(emptyLabel)}</option>
+      ${options.map((item) => `<option value="${escapeHtml(item)}" ${item === current ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
+      ${restricted ? "" : '<option value="__manual__">Указать вручную</option>'}
     </select>
-    <div class="student-choice-manual" ${manual ? "" : "hidden"}>
-      <input id="${fieldId}-input" name="${name}" maxlength="160" value="${escapeHtml(value || "")}" placeholder="${escapeHtml(label)}" />
+    <div class="student-choice-manual" hidden>
+      <input id="${fieldId}-input" name="${name}" maxlength="160" value="${escapeHtml(current)}" placeholder="${escapeHtml(label)}" />
       <button class="icon-button" type="button" data-student-choice-list title="Выбрать из списка" aria-label="Выбрать из списка"><i data-lucide="list"></i></button>
     </div>
-    ${description ? `<small>${escapeHtml(description)}</small>` : ""}
   </div>`;
 }
 
@@ -492,28 +578,43 @@ function updateStudentProfileChoice(select) {
   (manual ? input : select).focus();
 }
 
-const STUDENT_BULK_FIELDS = [
-  ["teacher_name", "Преподаватель", "teacher"],
+const STUDENT_TRAINING_FIELDS = [
   ["group_name", "Группа", "group"],
+  ["teacher_name", "Преподаватель", "teacher"],
   ["course_name", "Курс", "course"],
   ["venue_name", "Площадка", "venue"],
 ];
 const MAX_STUDENT_BULK_SELECTION = 5000;
 let studentRegistrySearchTimer;
 
+function studentTrainingFields(idPrefix, student = null) {
+  const bulk = idPrefix === "student-bulk";
+  return STUDENT_TRAINING_FIELDS.map(([field, label, key]) => {
+    const restricted = key === "venue" && state.studentOptions?.restricted;
+    const values = [...(state.studentOptions?.[key] || [])];
+    if (!restricted) {
+      for (const record of state.adminStudents) values.push(record[key]);
+    }
+    if (key === "teacher") {
+      for (const item of staffAssignments) {
+        if (item.role === "teacher" && item.status === "active") {
+          values.push([item.lastName, item.firstName].filter(Boolean).join(" ") || item.displayName);
+        }
+      }
+    }
+    const title = student && key === "teacher" ? "Преподаватель в LMS" : label;
+    return studentProfileChoice(field, title, student?.[key], values, {
+      idPrefix, restricted, emptyLabel: bulk ? "Без изменений" : restricted ? "Выберите площадку" : "Не указано",
+    });
+  }).join("");
+}
+
 function openStudentBulkEditor() {
   if (!canManageStudentRecords() || !state.studentRegistrySelection.size) return;
   const dialog = qs("#studentBulkDialog");
-  const teachers = staffAssignments
-    .filter((item) => item.role === "teacher" && item.status === "active")
-    .map((item) => [item.lastName, item.firstName].filter(Boolean).join(" ") || item.displayName);
   qs("#studentBulkCount").textContent = `Выбрано: ${state.studentRegistrySelection.size}`;
   qs("#studentBulkError").hidden = true;
-  qs("#studentBulkFields").innerHTML = STUDENT_BULK_FIELDS.map(([field, label, key]) => {
-    const values = state.adminStudents.map((student) => student[key]);
-    if (key === "teacher") values.push(...teachers);
-    return studentProfileChoice(field, label, "", values, { emptyLabel: "Без изменений", idPrefix: "student-bulk" });
-  }).join("");
+  qs("#studentBulkFields").innerHTML = studentTrainingFields("student-bulk");
   dialog.showModal();
   refreshIcons();
   qs("#studentBulkFields select")?.focus();
@@ -526,12 +627,12 @@ async function saveStudentBulkEdit(event) {
   const ids = [...state.studentRegistrySelection];
   if (!ids.length || !form.reportValidity()) return;
   const values = new FormData(form);
-  const changes = Object.fromEntries(STUDENT_BULK_FIELDS.map(([field]) =>
+  const changes = Object.fromEntries(STUDENT_TRAINING_FIELDS.map(([field]) =>
     [field, String(values.get(field) || "").trim()],
   ).filter(([, value]) => value));
   const errorLabel = qs("#studentBulkError");
   errorLabel.hidden = true;
-  const missingManualValue = STUDENT_BULK_FIELDS.some(([field]) =>
+  const missingManualValue = STUDENT_TRAINING_FIELDS.some(([field]) =>
     form.elements[field].required && !changes[field],
   );
   if (missingManualValue) {
@@ -597,184 +698,257 @@ function selectRegistryStudentsByFilter() {
   renderStudentRegistry();
 }
 
+function studentEditPanel(student, attributes) {
+  const field = (name, label, value, options = 'maxlength="160"') =>
+    `<label><span>${label}</span><input name="${name}" value="${escapeHtml(value || "")}" ${options}></label>`;
+  const statusOptions = [["active","Обучается"],["departed","Выбыл"],["archived","Архив"]];
+  const saving = state.studentMutationSaving === student.id;
+  const parentConnected = student.parentMaxUserIds.length > 0;
+  const contactIds = student.parentContactIds.length ? student.parentContactIds : [""];
+  return `<form class="student-profile-form" ${attributes} data-student-profile-form="${escapeHtml(student.id)}">
+    <section class="sp-block">
+      <h4><i data-lucide="user-round"></i>Личные данные</h4>
+      <div class="student-profile-fields">
+        ${field("last_name", "Фамилия", student.lastName, 'maxlength="120" required')}
+        ${field("first_name", "Имя", student.firstName, 'maxlength="120" required')}
+        ${field("birth_date", "Дата рождения", student.birthDate, 'type="date"')}
+        <label><span>Статус</span><select name="status" data-initial-status="${escapeHtml(student.status)}">
+          ${statusOptions.map(([value, name]) => `<option value="${value}" ${student.status === value ? "selected" : ""}>${name}</option>`).join("")}
+        </select></label>
+      </div>
+      <p class="sp-warning" role="status" hidden></p>
+    </section>
+    <section class="sp-block">
+      <h4><i data-lucide="graduation-cap"></i>Обучение</h4>
+      <div class="student-profile-fields">
+        ${studentTrainingFields("student-profile", student)}
+      </div>
+    </section>
+    <details class="sp-ids">
+      <summary><i data-lucide="fingerprint"></i>Системные идентификаторы<i data-lucide="chevron-down"></i></summary>
+      <div class="student-profile-fields">
+        ${field("lms_student_id", "ID ученика", student.lmsId, 'maxlength="120"')}
+        ${contactIds.map((id, i) => field("parent_contact_ids",
+          contactIds.length > 1 ? `ID родителя ${i + 1} в CRM` : "ID родителя в CRM", id,
+          `maxlength="120" data-parent-contact="${escapeHtml(id)}" ${parentConnected
+            ? 'readonly placeholder="Нет контакта" title="Родитель подключён к MAX"'
+            : 'placeholder="Введите ID" autocomplete="off"'}`)).join("")}
+      </div>
+    </details>
+    <footer class="student-profile-savebar">
+      <button type="button" class="secondary-action" data-student-profile-cancel ${saving ? "disabled" : ""}>Отмена</button>
+      <button type="submit" class="primary-action" ${saving ? "disabled" : ""}>
+        <i data-lucide="check"></i>${saving ? "Сохраняем…" : "Сохранить"}
+      </button>
+    </footer>
+  </form>`;
+}
+
+function studentAccessPanel(student) {
+  const contacts = student.parentContactIds;
+  const canInvite = hasStudentQrCapabilities() && student.status === "active";
+  const person = role => {
+    const parent = role === "parent";
+    const ids = parent ? student.parentMaxUserIds : student.studentMaxUserIds;
+    const connected = ids.length > 0;
+    const names = parent ? student.parentNames : student.studentMaxNames;
+    const identifier = parent
+      ? (canManageStudentRecords() && contacts.length ? `ID в CRM · ${contacts.join(", ")}` : "")
+      : (student.lmsId ? `ID ученика · ${student.lmsId}` : "");
+    const label = parent
+      ? (contacts.length > 1 ? "Выбрать родителя" : "Скопировать ссылку")
+      : "Показать QR-код";
+    const action = parent && !contacts.length
+      ? '<p class="sp-contact-missing">Для приглашения нужен ID родителя в CRM.</p>'
+      : `<button class="secondary-action" type="button" data-profile-invitation="${role}">
+           <i data-lucide="${parent ? "copy" : "qr-code"}"></i>${label}
+         </button>`;
+    return `<section class="sp-access-person">
+      <header>
+        <h4><i data-lucide="${parent ? "user-round" : "backpack"}"></i>${parent ? "Родитель" : "Ученик"}</h4>
+        <span class="${connected ? "sp-online" : "sp-offline"}">${connected ? "Подключён" : "Не подключён"}</span>
+      </header>
+      <div class="sp-access-info">
+        ${names.filter(Boolean).length ? `<strong>${escapeHtml(names.filter(Boolean).join(", "))}</strong>` : ""}
+        ${identifier ? `<span>${escapeHtml(identifier)}</span>` : ""}
+        ${connected ? `<span>MAX ID · ${escapeHtml(ids.join(", "))}</span>` : ""}
+      </div>
+      ${!connected && canInvite ? action : ""}
+    </section>`;
+  };
+  return `<h4><i data-lucide="link"></i>Связи и доступ</h4>
+    <div class="sp-access-grid">${person("parent")}${person("student")}</div>
+    ${studentProfileFact("Преподаватели, связанные через MAX", (student.linkedTeachers || []).join(", ") || "Не привязаны")}`;
+}
+
+async function handleProfileInvitation(button) {
+  const student = invitationProfileStudent(state.studentProfileId);
+  const parent = button.dataset.profileInvitation === "parent";
+  if (!student || button.disabled || state.studentProfileTab !== "access") return;
+  if (parent ? student.parentMaxUserIds.length || !student.parentContactIds.length
+             : student.studentMaxUserIds.length) return;
+  const tenant = apiContext.tenantSlug;
+  const current = () => button.isConnected && state.view === "wallet" &&
+    state.studentProfileTab === "access" && state.studentProfileId === student.id &&
+    tenant === apiContext.tenantSlug && hasStudentQrCapabilities();
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    // Check this pupil again in case the family connected after the list was loaded.
+    const data = apiContext.demoMode ? {
+      student_id: student.id, demo: true,
+      parent_connected: Boolean(student.parentMaxUserIds.length),
+      student_connected: Boolean(student.studentMaxUserIds.length),
+      qr_data_url: "/miniapp/static/assets/safe-qr-placeholder.svg",
+      parent_invitations: student.parentContactIds.map((id, i) => ({
+        parent_name: student.parentNames[i],
+        bot_url: `https://example.invalid/parent/${encodeURIComponent(id)}`,
+      })),
+    } : await fetchStudentInvitation(student.id);
+    if (!current()) return;
+    if (String(data.student_id) !== student.id || data.available === false) {
+      throw new Error("Приглашение недоступно");
+    }
+    if (parent ? data.parent_connected !== false : data.student_connected !== false) {
+      showNotice(parent ? "Родитель уже подключён" : "Ученик уже подключён");
+      await loadAdminStudents(true);
+      return;
+    }
+    state.teacherInvitations.set(student.id, {data, error:""});
+    if (!parent) {
+      if (!data.qr_data_url) throw new Error("QR-код недоступен");
+      openStudentQrPreview(student.id);
+      return;
+    }
+    const links = data.parent_invitations || [];
+    if (!links.length) throw new Error("Нет ссылки. Проверьте ID родителя в CRM.");
+    if (links.length === 1 && await copyTextToClipboard(links[0].bot_url)) {
+      if (current()) showNotice(data.demo ? "Тестовая ссылка скопирована" : "Ссылка для родителя скопирована");
+    } else if (current()) {
+      openParentInvitationPreview(student.id);
+    }
+  } catch (error) {
+    if (current()) showNotice(error.message || "Не удалось получить приглашение", "danger");
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
 function studentProfileMarkup(student) {
   const canManage = canManageStudentRecords();
   const canViewDetails = canManage || hasTeacherCapabilities();
-  const groups = state.adminStudents.map((item) => item.group);
-  const teachers = [
-    ...state.adminStudents.map((item) => item.teacher),
-    ...staffAssignments.filter((item) => item.role === "teacher" && item.status === "active")
-      .map((item) => [item.lastName, item.firstName].filter(Boolean).join(" ") || item.displayName),
-  ];
-  const tabs = [["overview", "Обзор", "user-round"], ["data", "Данные", "pencil"], ["access", "Связи", "link"], ["finance", "Астрокоины", "wallet"], ["history", "История", "history"]]
-    .filter(([key]) => canViewDetails || ["overview", "finance"].includes(key));
-  const activeTab = tabs.some(([key]) => key === state.studentProfileTab)
-    ? state.studentProfileTab : "overview";
-  const panel = (name) => `data-profile-panel="${name}" ${activeTab === name ? "" : "hidden"}`;
+  const tabs = [
+    ["overview","Обзор","layout-grid"], ["data","Данные",canManage ? "pencil" : "user-round"],
+    ["access","Связи","link"], ["finance","Астрокоины","wallet"], ["history","История","history"],
+  ].filter(([tab]) => canViewDetails || ["overview","finance"].includes(tab));
+  const active = tabs.some(([key]) => key === state.studentProfileTab) ? state.studentProfileTab : "overview";
+  const panel = key => `data-profile-panel="${key}" ${active === key ? "" : "hidden"}`;
   const status = studentRegistryStatus(student.status);
-  const birthDate = student.birthDate
-    ? new Date(`${student.birthDate.slice(0, 10)}T12:00:00`).toLocaleDateString("ru-RU") : "Не указана";
-  const history = [...student.history].sort(
-    (left, right) => new Date(right.occurredAt) - new Date(left.occurredAt),
-  );
-  const historyCountLabel = { one: "событие", few: "события", many: "событий" }[
-    new Intl.PluralRules("ru").select(history.length)
-  ];
-  const parentMax = student.parentMaxUserIds.length
-    ? student.parentMaxUserIds.map((id) => `MAX ID ${id}`).join(", ")
-    : "Родитель ещё не вошёл";
-  const studentMax = student.studentMaxUserIds.length
-    ? student.studentMaxUserIds.map((id, index) => {
-        const name = student.studentMaxNames[index];
-        return `${name ? `${name}, ` : ""}MAX ID ${id}`;
-      }).join("; ")
-    : "Ученик ещё не вошёл";
-  return `
-    <div class="student-profile-page">
-      <div class="student-profile-topbar">
-        <button class="secondary-action student-profile-back" type="button" data-close-student-profile>
-          <i data-lucide="arrow-left"></i><span>${state.studentProfileOrigin ? "Назад" : "К списку учеников"}</span>
-        </button>
-      </div>
-      <header class="student-profile-header">
-        <span class="student-registry-mark">${escapeHtml(student.name.trim().slice(0, 1).toUpperCase() || "У")}</span>
-        <span>
-          <small>Личная страница ученика</small>
-          <h3>${escapeHtml(student.name)}</h3>
-          <span class="student-registry-status is-${status.tone}">${status.label}</span>
-        </span>
-        <strong>${student.balance} AC</strong>
-      </header>
-
-      <nav class="student-profile-tabs" aria-label="Разделы карточки ученика">
-        ${tabs.map(([key, label, icon]) => `<button type="button" data-profile-tab="${key}" aria-pressed="${activeTab === key}"><i data-lucide="${icon}"></i><span>${label}</span></button>`).join("")}
-      </nav>
-      <section class="student-profile-overview" ${panel("overview")}>
-        <div class="student-profile-section-heading"><h4>Обучение</h4>${canManage ? '<button class="secondary-action" type="button" data-profile-tab="data"><i data-lucide="pencil"></i><span>Редактировать</span></button>' : ""}</div>
-        <div class="student-profile-summary">
-          ${studentProfileFact("Группа", student.group)}
-          ${studentProfileFact("Курс", student.course)}
-          ${studentProfileFact("Преподаватель", (student.linkedTeachers || []).join(", ") || student.teacher)}
-          ${studentProfileFact("Помещение", student.venue)}
-          ${studentProfileFact("Дата рождения", birthDate)}
-          ${studentProfileFact("Родитель", student.parentNames.join(", ") || "Не указан")}
-        </div>
-        ${canViewDetails ? `<div class="student-profile-connections">
-          <button type="button" data-profile-tab="access" class="${student.parentMaxUserIds.length ? "is-connected" : "is-pending"}"><i data-lucide="users"></i><span><small>Родитель</small><strong>${student.parentMaxUserIds.length ? "Подключён" : "Ожидается вход"}</strong></span><i data-lucide="chevron-right"></i></button>
-          <button type="button" data-profile-tab="access" class="${student.studentMaxUserIds.length ? "is-connected" : "is-pending"}"><i data-lucide="user-round"></i><span><small>Ученик</small><strong>${student.studentMaxUserIds.length ? "Подключён" : "Ожидается вход"}</strong></span><i data-lucide="chevron-right"></i></button>
-        </div>` : ""}
-      </section>
-      ${canManage ? `
-      <form class="student-profile-form" ${panel("data")} data-student-profile-form="${escapeHtml(student.id)}">
-        <section class="student-profile-section">
-          <div class="student-profile-section-heading">
-            <div><h4>Основные данные</h4><p>ФИО используется во всех списках, заказах и уведомлениях. Дата рождения нужна для автоматического поздравительного начисления.</p></div>
-          </div>
-          <div class="student-profile-fields">
-            <label><span>Фамилия</span><input name="last_name" maxlength="120" value="${escapeHtml(student.lastName)}" required /><small>Как в LMS и учебных документах.</small></label>
-            <label><span>Имя</span><input name="first_name" maxlength="120" value="${escapeHtml(student.firstName)}" required /><small>Без сокращений, если они не используются в LMS.</small></label>
-            <label><span>Дата рождения</span><input name="birth_date" type="date" value="${escapeHtml(student.birthDate)}" /><small>Используется для начисления «С днём рождения».</small></label>
-            <label><span>Состояние</span><select name="status"><option value="active" ${student.status === "active" ? "selected" : ""}>Обучается</option><option value="departed" ${student.status === "departed" ? "selected" : ""}>Выбыл</option><option value="archived" ${student.status === "archived" ? "selected" : ""}>Архив</option></select><small>Выбытие закрывает доступ и вклад по правилам системы.</small></label>
-          </div>
-        </section>
-
-        <section class="student-profile-section">
-          <div class="student-profile-section-heading">
-            <div><h4>Обучение</h4><p>Эти поля определяют группу, площадку и преподавателя. По ним сотрудники видят своих учеников.</p></div>
-          </div>
-          <div class="student-profile-fields">
-            <label><span>ID ученика в LMS</span><input name="lms_student_id" maxlength="120" value="${escapeHtml(student.lmsId)}" /><small>Уникальный идентификатор для повторного импорта.</small></label>
-            ${studentProfileChoice("group_name", "Группа", student.group, groups, { description: "Название должно совпадать с LMS." })}
-            <label><span>Курс</span><input name="course_name" maxlength="160" value="${escapeHtml(student.course)}" /><small>Учебная программа или направление.</small></label>
-            <label><span>Помещение</span><input name="venue_name" maxlength="160" value="${escapeHtml(student.venue)}" /><small>Определяет область видимости директора и куратора.</small></label>
-            <div class="student-profile-field-wide">${studentProfileChoice("teacher_name", "Преподаватель в LMS", student.teacher, teachers, { description: "По этому ФИО система автоматически связывает преподавателя с группой." })}</div>
-          </div>
-          <div class="student-profile-facts">
-            ${studentProfileFact("Преподаватели, связанные через MAX", (student.linkedTeachers || []).join(", ") || "Не привязаны", "Связь формируется по ФИО преподавателя и данным группы.")}
-          </div>
-        </section>
-
-        <section class="student-profile-section">
-          <div class="student-profile-section-heading">
-            <div><h4>Системные идентификаторы</h4><p>Нужны для сопоставления строк при следующих импортах. Меняйте их только при исправлении ошибочных исходных данных.</p></div>
-          </div>
-          <div class="student-profile-fields">
-            <label><span>ID сделки CRM</span><input name="crm_deal_id" maxlength="120" value="${escapeHtml(student.crmDealId)}" /><small>Идентификатор карточки ученика в исходной CRM.</small></label>
-            <label><span>UUID CRM</span><input name="crm_uuid" maxlength="180" value="${escapeHtml(student.crmUuid)}" /><small>Дополнительный уникальный ключ импорта.</small></label>
-          </div>
-        </section>
-
-        <div class="student-profile-savebar">
-          <span>Сохранение создаст запись в истории карточки.</span>
-          <button class="primary-action" type="submit" ${state.studentMutationSaving === student.id ? "disabled" : ""}>
-            <i data-lucide="save"></i><span>${state.studentMutationSaving === student.id ? "Сохраняем" : "Сохранить данные"}</span>
-          </button>
-        </div>
-      </form>` : canViewDetails ? `
-      <section class="student-profile-section" ${panel("data")}>
-        <div class="student-profile-section-heading"><h4>Данные ученика</h4></div>
-        <div class="student-profile-facts">
-          ${studentProfileFact("Фамилия", student.lastName)}
-          ${studentProfileFact("Имя", student.firstName)}
-          ${studentProfileFact("Дата рождения", birthDate)}
-          ${studentProfileFact("Состояние", status.label)}
-          ${studentProfileFact("LMS ID", student.lmsId)}
-        </div>
-      </section>` : ""}
-      ${canViewDetails ? `<section class="student-profile-section" ${panel("access")}>
-        <div class="student-profile-section-heading"><h4>Связи и доступ</h4></div>
-        <div class="student-profile-facts">
-          ${studentProfileFact("Родитель", student.parentNames.join(", ") || "Не указан")}
-          ${canManage ? studentProfileFact("ID родителя из CRM", student.parentContactIds.join(", ")) : ""}
-          ${studentProfileFact("Вход родителя", parentMax)}
-          ${studentProfileFact("Вход ученика", studentMax)}
-        </div>
-      </section>` : ""}
-
-      ${canManage ? `<section class="student-profile-section" ${panel("finance")}>
-        <div class="student-profile-section-heading"><div><h4>Астрокоины</h4><p>Укажите итоговый личный баланс. Разница будет записана отдельной операцией с ответственным сотрудником.</p></div></div>
-        <form class="student-balance-form" data-student-balance-form="${escapeHtml(student.id)}">
-          <label><span>Итоговый баланс, AC</span><input name="balance" type="number" min="0" max="10000000" inputmode="numeric" value="${student.balance}" required /></label>
-          <label><span>Комментарий</span><input name="comment" maxlength="500" placeholder="Причина корректировки" /></label>
-          <button class="primary-action" type="submit">Обновить баланс</button>
-        </form>
-      </section>
-      ` : ""}
-
-      <section class="student-profile-section student-bank-history" ${panel("finance")}>
-        <div class="student-history-head"><div><h4>Банк</h4><span>Личный счёт, вклад, ставка и начисленные проценты.</span></div></div>
-        <div data-student-bank-panel="${escapeHtml(student.id)}">${typeof studentBankCardMarkup === "function" ? studentBankCardMarkup(student.id) : '<div class="student-ledger-state">Загружаем банковские данные.</div>'}</div>
-      </section>
-
-      <section class="student-profile-section student-ledger-history" ${panel("finance")}>
-        <div class="student-history-head"><div><h4>История астрокоинов</h4><span>Начисления, покупки и банковские операции за последние 100 записей.</span></div></div>
-        <div data-student-ledger-panel="${escapeHtml(student.id)}">${studentLedgerMarkup(student.id)}</div>
-      </section>
-
-      ${canManage ? `<section class="student-profile-section" ${panel("history")}>
-        <div class="student-profile-section-heading"><div><h4>Служебная информация</h4><p>Помогает понять, когда карточка появилась, обновлялась и меняла состояние.</p></div></div>
-        <div class="student-profile-facts">
-          ${studentProfileFact("Добавлен", formatRegistryDate(student.importedAt))}
-          ${studentProfileFact("Данные обновлены", formatRegistryDate(student.updatedAt))}
-          ${studentProfileFact("Состояние обновлено", formatRegistryDate(student.statusUpdatedAt))}
-          ${studentProfileFact("Дата выбытия", student.departedAt ? formatRegistryDate(student.departedAt) : "Нет")}
-        </div>
-      </section>
-
-      <section class="student-profile-section" ${panel("history")}><div id="studentActionTimeline">${auditPanel(`student:${student.id}`, true)}</div></section>` : ""}
-
-      ${canViewDetails ? `<section class="student-profile-section student-history" ${panel("history")}>
-        <div class="student-history-head"><h4>История карточки</h4><span>${history.length} ${historyCountLabel}</span></div>
-        <div class="student-history-list">
-          ${history.length ? history.map((event) => {
-            const copy = studentHistoryCopy(event);
-            return `<article class="student-history-item is-${escapeHtml(event.eventType)}"><span class="student-history-dot" aria-hidden="true"></span><span class="student-history-copy"><strong>${escapeHtml(copy.title)}</strong><span>${escapeHtml(copy.detail)}</span>${event.actorName ? `<small>Ответственный: ${escapeHtml(event.actorName)}</small>` : ""}</span><time datetime="${escapeHtml(event.occurredAt)}">${formatRegistryDate(event.occurredAt)}</time></article>`;
-          }).join("") : '<div class="empty-state compact-empty">История пока пуста</div>'}
-        </div>
-      </section>` : ""}
+  const birth = student.birthDate
+    ? new Date(`${student.birthDate.slice(0, 10)}T12:00:00`).toLocaleDateString("ru-RU") : "—";
+  const initials = student.name.trim().split(/\s+/).slice(0,2).map(word => word[0]).join("").toUpperCase();
+  const history = [...student.history].sort((a,b) => new Date(b.occurredAt) - new Date(a.occurredAt));
+  const family = student.parentNames.join(", ");
+  const connected = (name, detail, icon, ids) => `<button type="button" class="sp-person" data-profile-tab="access">
+    <i data-lucide="${icon}"></i>
+    <span>${escapeHtml(name)}${detail ? `<span class="sp-person-detail">${escapeHtml(detail)}</span>` : ""}</span>
+    <small class="${ids.length ? "sp-online" : "sp-offline"}">${ids.length ? "Есть связь" : "Нет связи"}</small>
+    <i data-lucide="chevron-right"></i></button>`;
+  const fact = studentProfileFact;
+  return `<div class="student-profile-page">
+    <div class="sp-top">
+      <button type="button" data-close-student-profile class="student-profile-back">
+        <i data-lucide="arrow-left"></i>${state.studentProfileOrigin ? "Назад" : "К ученикам"}
+      </button>
+      ${canManage ? '<button class="sp-edit" type="button" data-profile-tab="data"><i data-lucide="pencil"></i>Редактировать</button>' : ""}
     </div>
-  `;
+    <header class="sp-identity">
+      <span class="sp-avatar" aria-hidden="true">${escapeHtml(initials || "У")}</span>
+      <div class="sp-name"><h3>${escapeHtml(student.name)}</h3>
+        <span class="student-registry-status is-${status.tone}">${escapeHtml(status.label)}</span>
+      </div>
+      <button type="button" class="sp-balance" data-profile-tab="finance" title="Открыть операции">
+        <span class="sp-coin" aria-hidden="true">А</span>
+        <strong>${Number(student.balance).toLocaleString("ru-RU")} AC</strong>
+        <i data-lucide="chevron-right"></i>
+      </button>
+    </header>
+    <nav class="student-profile-tabs" aria-label="Разделы карточки ученика">
+      ${tabs.map(([key,label,icon]) => `<button type="button" data-profile-tab="${key}" aria-pressed="${active === key}"><i data-lucide="${icon}"></i><span>${label}</span></button>`).join("")}
+    </nav>
+    <section class="sp-overview" ${panel("overview")}>
+      <section class="sp-block">
+        <h4><i data-lucide="graduation-cap"></i>Обучение</h4>
+        <div class="sp-facts">
+          ${fact("Группа", student.group)}
+          ${fact("Курс", student.course)}
+          ${fact("Преподаватель", registryStudentTeachers(student).join(", "))}
+          ${fact("Площадка", student.venue)}
+        </div>
+      </section>
+      <section class="sp-block">
+        <h4><i data-lucide="users"></i>Семья</h4>
+        ${canViewDetails ? `<div class="sp-connections">
+          ${connected(student.parentNames.length > 1 ? "Родители" : "Родитель", family, "user-round", student.parentMaxUserIds)}
+          ${connected("Ученик", student.birthDate ? `${birth} г. р.` : "", "backpack", student.studentMaxUserIds)}
+        </div>` : `<div class="sp-facts">${fact("Родитель", family || "—")}${fact("Дата рождения ученика", birth)}</div>`}
+      </section>
+    </section>
+    ${canManage ? studentEditPanel(student, panel("data")) : canViewDetails ? `
+      <section class="sp-block" ${panel("data")}>
+        <div class="sp-facts">${fact("Фамилия",student.lastName)}${fact("Имя",student.firstName)}
+          ${fact("Дата рождения",birth)}${fact("Статус",status.label)}${fact("ID ученика в LMS",student.lmsId)}</div>
+      </section>` : ""}
+    ${canViewDetails ? `<section class="sp-block" ${panel("access")}>
+      ${studentAccessPanel(student)}
+    </section>` : ""}
+    <section class="sp-finance" ${panel("finance")}>${studentFinancePanel(student, canManage)}</section>
+    ${canManage ? `<section class="sp-block" ${panel("history")}>
+      <div class="sp-facts sp-dates">
+        ${fact("Добавлен",formatRegistryDate(student.importedAt))}
+        ${fact("Обновлён",formatRegistryDate(student.updatedAt))}
+        ${fact("Статус изменён",formatRegistryDate(student.statusUpdatedAt))}
+        ${fact("Выбыл",student.departedAt ? formatRegistryDate(student.departedAt) : "—")}
+      </div>
+    </section>
+    <section class="sp-block" ${panel("history")}><div id="studentActionTimeline">${auditPanel(`student:${student.id}`,true)}</div></section>` : ""}
+    ${canViewDetails ? `<section class="sp-block student-history" ${panel("history")}>
+      <h4><i data-lucide="history"></i>Изменения карточки <small>${history.length}</small></h4>
+      <div class="student-history-list">
+        ${history.length ? history.map(event => {
+          const copy = studentHistoryCopy(event);
+          return `<article class="student-history-item is-${escapeHtml(event.eventType)}">
+            <span class="student-history-dot" aria-hidden="true"></span>
+            <span class="student-history-copy"><strong>${escapeHtml(copy.title)}</strong>
+              ${copy.detail && copy.detail !== copy.title ? `<span>${escapeHtml(copy.detail)}</span>` : ""}
+              ${event.actorName ? `<small>${escapeHtml(event.actorName)}</small>` : ""}
+            </span>
+            <time datetime="${escapeHtml(event.occurredAt)}">${formatRegistryDate(event.occurredAt)}</time>
+          </article>`;
+        }).join("") : '<div class="empty-state compact-empty">История пока пуста</div>'}
+      </div>
+    </section>` : ""}
+  </div>`;
 }
+
+document.addEventListener("change", event => {
+  const select = event.target.closest("[data-student-profile-form] [name=status]");
+  if (!select) return;
+  const note = select.form.querySelector(".sp-warning");
+  note.hidden = select.value === select.dataset.initialStatus || select.value === "active";
+  note.textContent = select.value === "departed"
+    ? "При выбытии вклад закроется. Срок доступа зависит от настроек города."
+    : "Проверьте статус перед сохранением. Ученик уйдёт из списка активных.";
+});
+
+document.addEventListener("click", event => {
+  if (!event.target.closest("[data-student-profile-cancel]") || state.studentMutationSaving) return;
+  state.studentProfileTab = "overview";
+  renderStudentRegistry();
+  qs(".sp-edit")?.focus({preventScroll:true});
+  qs(".student-profile-page")?.scrollIntoView({block:"start"});
+});
 
 function registryStudentTeachers(student) {
   const names = student.linkedTeachers?.length ? student.linkedTeachers : [student.teacher];
@@ -1246,7 +1420,7 @@ function crmPreviewMarkup(preview) {
     teacher_name: "Преподаватель", venue_name: "Площадка",
     course_name: "Курс", first_name: "Имя", last_name: "Фамилия", birth_date: "Дата рождения",
     deal_id: "Сделка CRM", crm_deal_id: "Сделка CRM", uuid: "UUID CRM", crm_uuid: "UUID CRM",
-    lms_student_id: "LMS ID", contacts: "Связанные контакты", contact_ids: "ID контактов", contact_names: "Имена контактов",
+    lms_student_id: "LMS ID", parent_contact_ids: "ID родителя в CRM", contacts: "Связанные контакты", contact_ids: "ID контактов", contact_names: "Имена контактов",
   };
   const cities = new Map();
   for (const row of rows) {

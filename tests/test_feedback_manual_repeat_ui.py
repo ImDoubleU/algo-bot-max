@@ -1,6 +1,8 @@
 import pytest
-from test_feedback_workspace_ui import feedback_browser as _feedback_browser
-from test_feedback_workspace_ui import feedback_page as _feedback_page
+
+from tests.test_feedback_workspace_ui import feedback_browser as _feedback_browser
+from tests.test_feedback_workspace_ui import feedback_page as _feedback_page
+from tests.test_feedback_workspace_ui import go_lesson, go_result
 
 feedback_browser = _feedback_browser
 feedback_page = _feedback_page
@@ -12,8 +14,9 @@ def test_manual_material_is_not_treated_as_a_repeat(feedback_page, width):
     page.set_viewport_size({"width": width, "height": 900})
     page.locator('[data-feedback-tab="manual"]').click()
     for lesson in ("3", "4"):
+        go_lesson(page)
         page.locator("#feedbackLesson").select_option(lesson)
-        page.locator('#feedbackComposeForm [type="submit"]').click()
+        go_result(page)
         assert page.evaluate("feedbackState.repeat") is False
         assert page.locator(".feedback-repeat-note").count() == 0
         assert "повторяли тему предыдущего занятия" not in (
@@ -32,7 +35,7 @@ def test_manual_material_is_not_treated_as_a_repeat(feedback_page, width):
 def test_old_manual_repeat_snapshot_recovers_without_losing_user_edits(feedback_page, edited):
     page = feedback_page
     page.locator('[data-feedback-tab="manual"]').click()
-    page.locator('#feedbackComposeForm [type="submit"]').click()
+    go_result(page)
     page.evaluate("""(edited) => {
       feedbackState.repeat = true;
       feedbackState.generated.repeat = true;

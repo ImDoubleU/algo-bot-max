@@ -215,6 +215,7 @@ const state = {
   accrualReportGroupFilter: "all",
   adminEntitySearch: "",
   adminStudents: [],
+  studentOptions: null,
   adminStudentsLoaded: false,
   adminStudentsLoading: false,
   adminStudentsError: "",
@@ -1636,8 +1637,8 @@ function apiFetch(input, options = {}) {
 }
 
 function apiErrorMessage(detail, status) {
-  if (status === 401) return "Сеанс входа закончился или не передался из MAX. Закройте приложение и откройте личный кабинет через меню бота.";
-  if (status >= 500) return "Не удалось связаться со школой. Подождите немного и попробуйте ещё раз. Если это повторяется, сообщите о проблеме.";
+  if (status === 401) return "Не удалось подтвердить вход. Закройте мини-приложение и откройте его снова в MAX.";
+  if (status >= 500) return "Не удалось связаться со школой. Подождите немного и попробуйте ещё раз. Если ошибка повторится, обратитесь к администратору школы.";
   if (typeof detail === "string" && detail.trim()) {
     if (!/\b(?:HTTP\s*\d{3}|Traceback|SQLSTATE|Internal Server Error|Bad Gateway|Failed to fetch|NetworkError|ValidationError)\b/i.test(detail)) return detail;
   }
@@ -2060,7 +2061,9 @@ function publicOrderNumber(source) {
 }
 
 function normalizeOrderQuery(value) {
-  return value.trim().replace(/^(?:заказ\s*)?№\s*/i, "");
+  return String(value || "")
+    .trim()
+    .replace(/^[^\d]*(?=\d)/, "");
 }
 
 function normalizeOrderItems(order) {
@@ -2202,6 +2205,7 @@ function applySession(session) {
     state.activeStudentId = "";
     state.catalogLoaded = false;
     state.adminStudents = [];
+    state.studentOptions = null;
     state.adminStudentsLoaded = false;
     state.adminStudentsError = "";
     state.studentLedgerById = new Map();
@@ -2244,6 +2248,7 @@ function applySession(session) {
 
   orders = (session.orders || []).map((order) => ({
     id: publicOrderNumber(order),
+    publicNumber: publicOrderNumber(order),
     sequenceNumber: String(order.order_number),
     backendId: String(order.id),
     studentId: String(order.student_id),
@@ -2376,7 +2381,7 @@ function applyAccessGate(message = state.accessMessage || "") {
     const label = qs("#accessGateMessage");
     if (label) label.textContent = waitingForParent
       ? "Кабинет откроется после входа родителя."
-      : message || "Родителю нужно открыть ссылку из письма школы, а ученику — свой QR-код у преподавателя. Завершите подключение в боте и нажмите «Проверить доступ».";
+      : message || "Родителю нужно открыть ссылку из письма или сообщения школы. Ученику — отсканировать свой QR-код у родителя или преподавателя. Сотруднику — открыть персональную ссылку от школы. Когда придёт сообщение о подключении, нажмите «Проверить доступ».";
     const attempt = qs("#accessAttempt");
     if (attempt) {
       attempt.hidden = !launchAttempt || !["connection_failed", "auth_required", "launch_missing"].includes(state.accessReason);
@@ -2396,6 +2401,17 @@ function parentStudents() {
     .filter((student) => student.role === "parent")
     .forEach((student) => unique.set(student.id, student));
   return Array.from(unique.values());
+}
+
+async function fetchStudentInvitation(studentId) {
+  const response = await apiFetch(
+    apiUrl(`/api/v1/miniapp/students/${encodeURIComponent(studentId)}/invitation`, {
+      max_user_id: apiContext.maxUserId,
+      tenant_slug: apiContext.tenantSlug,
+    }),
+  );
+  if (!response.ok) throw new Error(await parseApiError(response));
+  return response.json();
 }
 
 async function loadParentInvitations(force = false) {
@@ -2440,14 +2456,7 @@ async function loadParentInvitations(force = false) {
   await Promise.all(
     linkedStudents.map(async (student) => {
       try {
-        const response = await apiFetch(
-          apiUrl(`/api/v1/miniapp/students/${encodeURIComponent(student.id)}/invitation`, {
-            max_user_id: apiContext.maxUserId,
-            tenant_slug: tenantSlug,
-          }),
-        );
-        if (!response.ok) throw new Error(await parseApiError(response));
-        invitations.set(student.id, { data: await response.json(), error: "" });
+        invitations.set(student.id, { data: await fetchStudentInvitation(student.id), error: "" });
       } catch (error) {
         invitations.set(student.id, {
           data: null,

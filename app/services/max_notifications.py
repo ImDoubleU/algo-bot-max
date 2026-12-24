@@ -8,11 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot.keyboards import (
-    build_miniapp_url,
-    inline_keyboard_with_main_menu,
-    miniapp_button,
-)
+from app.bot.keyboards import build_miniapp_url, miniapp_keyboard
 from app.bot.max_client import MaxApiClient
 from app.core.config import get_settings, is_placeholder
 from app.models.account import MaxAccount
@@ -185,11 +181,7 @@ def _schedule_direct_notification(
                 view=view,
                 product_id=product_id,
             )
-            rows = (
-                [[miniapp_button(button_label, miniapp_url, payload=launch_payload)]]
-                if miniapp_url else []
-            )
-            attachments = inline_keyboard_with_main_menu(rows)
+            attachments = miniapp_keyboard(button_label, miniapp_url, payload=launch_payload)
             if image_url:
                 attachments.insert(0, {"type": "image", "payload": {"url": image_url}})
             await asyncio.to_thread(
@@ -528,8 +520,7 @@ async def deliver_next_order_notification(
         notice.last_error = "recipient_unavailable" if notice.max_user_id not in recipients else "order_status_changed"
     else:
         url = build_miniapp_url(user_id=notice.max_user_id, tenant_slug=tenant.slug, view="orders")
-        rows = [[miniapp_button(notice.button_label, url, payload=f"order_{order.id}")]] if url else []
-        attachments = inline_keyboard_with_main_menu(rows)
+        attachments = miniapp_keyboard(notice.button_label, url, payload=f"order_{order.id}")
         if notice.attachment:
             attachments.insert(0, notice.attachment)
         notice.attempts += 1

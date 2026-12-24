@@ -9,6 +9,51 @@ from test_feedback_workspace_ui import feedback_browser as _feedback_browser
 feedback_browser = _feedback_browser
 
 
+@pytest.mark.parametrize("reason", ["closed", "network"])
+def test_access_gate_hides_reports_and_rejects_stale_form_when_intake_unavailable(
+    feedback_browser, reason,
+):
+    browser, base = feedback_browser
+    page = browser.new_page(viewport={"width": 390, "height": 850})
+    page.route("https://st.max.ru/**", lambda route: route.abort())
+    enabled = False
+    submissions = []
+
+    def api(route):
+        if not route.request.url.endswith("/context"):
+            submissions.append(route.request.url)
+            route.abort()
+        elif not enabled and reason == "network":
+            route.abort()
+        else:
+            route.fulfill(json={"intake_enabled": enabled, "inbox_enabled": False})
+
+    page.route("**/api/v1/support/**", api)
+    page.goto(base + "/miniapp", wait_until="networkidle")
+    assert page.locator("#accessGate").is_visible()
+    button = page.locator("#accessGate [data-support-open]")
+    assert button.is_hidden()
+    enabled = True
+    page.evaluate("supportLoadContext()")
+    button.click()
+    page.locator('[data-support-role="student"]').click()
+    page.locator('#supportForm [name="first_name"]').fill("Иван")
+    page.locator('#supportForm [name="last_name"]').fill("Петров")
+    page.locator('#supportForm [name="message"]').fill("Ошибка при входе")
+    enabled = False
+    page.evaluate("supportLoadContext()")
+    assert page.locator("[data-support-open]:not([hidden])").count() == 0
+    assert page.locator("#supportDialog").is_hidden()
+    page.evaluate("""async () => {
+      document.querySelector('#helpView [data-support-open]').click();
+      const form = document.querySelector('#supportForm');
+      await supportSubmit({preventDefault() {}, currentTarget: form});
+    }""")
+    assert page.locator("#supportDialog").is_hidden()
+    assert not submissions
+    page.close()
+
+
 @pytest.mark.parametrize("width", [390, 1280])
 def test_report_form_photo_submission_and_layout(feedback_browser, width):
     browser, base = feedback_browser

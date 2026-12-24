@@ -86,7 +86,11 @@ async def import_missing_children(db):
     ], defaults=CrmSyncDefaults(partner_slug="partner-a", partner_name="Партнёр A"))
 
 
-async def test_import_connects_whole_family_and_notifies_once_without_confirmation(db_session):
+async def test_import_connects_whole_family_and_notifies_once_without_confirmation(
+    db_session, monkeypatch,
+):
+    monkeypatch.setenv("MAX_BOT_USERNAME", "test_shop_bot")
+    monkeypatch.setenv("MAX_MINIAPP_URL", "https://example.test/miniapp")
     await seed_two_students_for_one_contact(db_session)
     item = await wait_for_contact(db_session)
     identifier, expiry = item.id, utc(item.expires_at)
@@ -98,8 +102,8 @@ async def test_import_connects_whole_family_and_notifies_once_without_confirmati
     await import_missing_children(db_session)
     await process_pending_batch(db_session, client=client)
     assert len(client.sent_messages) == 1 and client.sent_messages[0]["user_id"] == 77
-    buttons = client.sent_messages[0]["attachments"][0]["payload"]["buttons"]
-    assert "pending:confirm:" not in str(buttons)
+    [[button]] = client.sent_messages[0]["attachments"][0]["payload"]["buttons"]
+    assert button["type"] == "open_app" and button["web_app"] == "test_shop_bot"
     assert "Доступ к Algo MAX открыт" in client.sent_messages[0]["text"]
     assert await db_session.scalar(select(func.count(StudentAccessLink.id))) == 2
     await process_pending_batch(db_session, client=client,
@@ -539,7 +543,7 @@ def test_failed_resolve_persists_identity_and_pending_inbox_is_private(support_c
     assert client.get(route, headers=auth(4242)).json()["items"] == []
 
 
-def test_bot_waiting_copy_and_confirmation_callback_restore_correct_school(tmp_path):
+def test_bot_waiting_copy_and_obsolete_confirmation_cannot_bind(tmp_path):
     from app.bot.backend_client import BackendApiError
     from app.bot.max_long_polling import LongPollingBot
 
@@ -551,9 +555,7 @@ def test_bot_waiting_copy_and_confirmation_callback_restore_correct_school(tmp_p
             raise BackendApiError("HTTP 404", status_code=404, error_code="pending_waiting")
 
         def pending_binding_action(self, **kwargs):
-            assert kwargs["max_user_id"] == 77 and kwargs["action"] == "confirm"
-            return {"tenant_slug": "another-school", "role": "parent",
-                    "student_names": ["Кузнецов Александр"]}
+            pytest.fail("Legacy buttons must be inert")
 
     client = SimulationMaxClient()
     bot = LongPollingBot(client, backend_client=Backend(), default_tenant_slug=TENANT,
@@ -561,11 +563,9 @@ def test_bot_waiting_copy_and_confirmation_callback_restore_correct_school(tmp_p
     response = bot.handle_contact_payload_response(payload="cid_999", user_id=77)
     assert "сохранили вашу попытку" in response.text
     assert "HTTP" not in response.text and "Не получилось" not in response.text
-    assert not bot.pending_contact_ids
+    assert not response.attachments
     bot.handle_message_callback({"callback": {
         "payload": f"pending:confirm:{uuid4()}", "callback_id": "callback-1",
         "user": {"user_id": 77},
     }})
-    assert bot.user_tenant_slugs[77] == "another-school"
-    assert bot.user_menu_roles[(77, "another-school")] == "parent"
-    assert "Подключение завершено" in client.sent_messages[-1]["text"]
+    assert not client.sent_messages

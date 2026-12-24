@@ -5,7 +5,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.bot.support import support_keyboard
 from app.models.support import (
     SupportConversation,
     SupportDraft,
@@ -77,21 +76,3 @@ def test_old_exit_button_keeps_pending_text_photos_and_new_draft(support_client,
                 assert (await db.get(SupportTicket, tid)).status == "new"
 
         asyncio.run(continued())
-
-
-@pytest.mark.parametrize("stage, result", [
-    ("conversation", {"ticket_id": 1}),
-    ("choose", {"tickets": [{"id": 1, "label": "№1"}, {"id": 2, "label": "№2"}]}),
-    ("closed", {"ticket_id": 1}),
-])
-def test_user_keyboards_omit_finish_button_and_keep_reply_and_ticket_selection(stage, result):
-    attachments = support_keyboard(stage, result)
-    buttons = [button for attachment in attachments or []
-        for row in attachment["payload"]["buttons"] for button in row]
-    assert all(button["payload"] != "support:exit" for button in buttons)
-    if stage == "conversation":
-        assert attachments is None
-    elif stage == "choose":
-        assert [button["payload"] for button in buttons] == ["support:choose:1", "support:choose:2"]
-    else:
-        assert [button["payload"] for button in buttons] == ["support:reply:1"]

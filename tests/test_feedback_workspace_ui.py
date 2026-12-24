@@ -98,9 +98,45 @@ def feedback_page(feedback_browser):
     assert not errors, errors
 
 
+def go_lesson(page):
+    if page.locator('[data-feedback-stage="result"]').is_visible():
+        go_content(page)
+    if page.locator('[data-feedback-stage="content"]').is_visible():
+        page.locator("[data-feedback-back]:visible").click()
+    page.locator('[data-feedback-stage="lesson"]').wait_for()
+
+
+def go_content(page):
+    if page.locator('[data-feedback-stage="result"]').is_visible():
+        page.locator("[data-feedback-back]:visible").click()
+    elif page.locator('[data-feedback-stage="lesson"]').is_visible():
+        page.locator("[data-feedback-continue]").click()
+    page.locator('[data-feedback-stage="content"]').wait_for()
+
+
+def go_result(page):
+    if not page.locator('[data-feedback-stage="result"]').is_visible():
+        go_content(page)
+        page.locator('.feedback-generate[type="submit"]').click()
+    page.locator('[data-feedback-stage="result"]').wait_for()
+
+
 def open_feedback_schedule(page):
-    if not page.locator(".feedback-schedule-settings").evaluate("e => e.open"):
-        page.locator(":is(.feedback-schedule-settings > summary, [data-feedback-schedule-toggle]):visible").click()
+    if not page.locator("#feedbackScheduleSettings").is_visible():
+        page.locator("[data-feedback-manage]").click()
+    page.locator("#feedbackScheduleForm").wait_for()
+
+
+def open_message_settings(page):
+    settings = page.locator(".feedback-message-settings")
+    if not settings.evaluate("e => e.open"):
+        settings.locator(":scope > summary").click()
+
+
+def open_calendar(page):
+    open_message_settings(page)
+    page.locator("[data-feedback-calendar]").click()
+    page.locator("dialog .feedback-weeks").wait_for()
 
 
 def test_production_feedback_is_exclusive_to_superadmin(feedback_page):
@@ -138,16 +174,16 @@ def test_feedback_uses_own_teacher_groups_without_changing_admin_scope(feedback_
       await renderFeedback();
       return {ownStudents, expected:[students[0].id],
         groups:feedbackGroups(), ownGroup,
-        cards:document.querySelectorAll('[data-feedback-group]').length,
+        options:Array.from(document.querySelectorAll('#feedbackGroupSelect option'), o=>o.value),
         unchanged:JSON.stringify(before) ===
           JSON.stringify(studentsForCurrentRole().map(s => s.id))};
     }""")
     assert result["ownStudents"] == result["expected"]
     assert result["groups"] == [result["ownGroup"]]
-    assert result["cards"] == 1
+    assert result["options"] == [result["ownGroup"]]
     assert result["unchanged"] is True
     # Production uses the superadmin role, never the localhost preview flag.
-    feedback_page.locator("#feedbackComposeForm button[type=submit]").click()
+    assert feedback_page.locator("#feedbackText").is_visible()
     assert feedback_page.locator("#feedbackText").input_value()
     assert feedback_page.locator('[data-feedback-tab="history"]').count() == 0
 
@@ -360,11 +396,13 @@ def test_every_course_pair_has_complete_valid_materials_after_switch(feedback_pa
 def test_weekday_and_time_group_order(feedback_page):
     ordered = feedback_page.evaluate("""() => {
       const groups=['ВП сб 14:00', 'ПП вс 14-00', 'КГ сб 12:00', 'ПС вс 10:00',
-        'ГД пн 18:00', 'ВП (ПТ15:00)', 'Занятие в пятницу 17:00', 'Индивидуальное занятие', 'Без расписания'];
+        'ГД пн 18:00', 'ВП (ПТ15:00)', 'Занятие в пятницу 17:00',
+        'Индивидуальное занятие', 'Без расписания'];
       const schedules = {'Индивидуальное занятие': {
         rows: [{date:'2026-12-10',skipped:true},{date:'2026-12-11'},{date:'2026-12-18'}]
       }};
-      return groups.sort((a,b) => {const x=feedbackGroupOrder(a,schedules[a]), y=feedbackGroupOrder(b,schedules[b]);
+      return groups.sort((a,b) => {
+        const x=feedbackGroupOrder(a,schedules[a]), y=feedbackGroupOrder(b,schedules[b]);
         return x[0]-y[0] || x[1]-y[1];});
     }""")
     assert ordered == [
@@ -406,7 +444,8 @@ def test_anchor_date_repeat_insertion_and_disabled_lesson_reflow(feedback_page):
     page.locator(f'[data-feedback-schedule-row="{disabled_id}"] [name=skipped]').uncheck()
     assert page.evaluate("feedbackState.editor.rows") == inserted
     page.locator("#feedbackScheduleForm [type=submit]").click()
-    assert page.locator(".feedback-lesson-topic").first.inner_text()
+    open_calendar(page)
+    assert page.locator(".feedback-weeks .feedback-lesson-topic").first.inner_text()
     page.reload(wait_until="networkidle")
     assert page.evaluate("feedbackSchedule(feedbackState.group).rows") == inserted
 
@@ -493,11 +532,11 @@ def test_per_lesson_dates_material_numbers_and_repetition_persist(feedback_page)
     assert row.locator(".feedback-repeat-badge").is_visible()
     assert page.locator('input[name="repeat"]').count() == 0
     page.locator('#feedbackScheduleForm [type="submit"]').click()
-    page.locator(f'[data-feedback-row="{row_id}"]').click()
-    page.locator('#feedbackComposeForm [type="submit"]').click()
+    page.locator("#feedbackActiveLesson").select_option(row_id)
     text = page.locator("#feedbackText").input_value()
     assert "урок №101 от 07.10.2026" in text
     assert "повторяли тему предыдущего занятия" in text
+    open_calendar(page)
     assert page.locator(
         f'.feedback-weeks [data-feedback-row="{row_id}"] .feedback-repeat-badge'
     ).is_visible()
@@ -513,22 +552,22 @@ def test_per_lesson_dates_material_numbers_and_repetition_persist(feedback_page)
 def test_message_edits_need_confirmation_for_regeneration_and_survive_switch(feedback_page):
     page = feedback_page
     row_id = page.evaluate("feedbackState.rowId")
-    submit = page.locator('#feedbackComposeForm [type="submit"]')
-    submit.click()
     text = page.locator("#feedbackText").input_value() + "\n\nМоя ручная правка"
     page.locator("#feedbackText").fill(text)
-    submit.click()
+    open_message_settings(page)
+    page.locator('.feedback-generate[type="submit"]').click()
     assert page.locator("#confirmationDialog").is_visible()
     page.locator("#cancelConfirmationButton").click()
     assert page.locator("#feedbackText").input_value() == text
-    next_row = page.locator(f'.feedback-weeks button:not([data-feedback-row="{row_id}"])').first
-    next_row.click()
+    lesson = page.locator("#feedbackActiveLesson")
+    next_row = lesson.locator(f'option:not([value="{row_id}"])').first.get_attribute("value")
+    lesson.select_option(next_row)
     assert not page.locator("#confirmationDialog").is_visible()
     generated = page.locator("#feedbackText").input_value()
     assert generated and "Моя ручная правка" not in generated
     page.reload(wait_until="networkidle")
     assert page.locator("#feedbackText").input_value() == generated
-    page.locator(f'.feedback-weeks [data-feedback-row="{row_id}"]').click()
+    lesson.select_option(row_id)
     assert page.locator("#feedbackText").input_value() == text
 
 
@@ -561,10 +600,11 @@ def test_cancelled_lesson_cannot_generate_feedback(feedback_page):
     open_feedback_schedule(page)
     page.locator(f'[data-feedback-schedule-row="{selected}"] [name="skipped"]').check()
     page.locator('#feedbackScheduleForm [type="submit"]').click()
-    page.locator('#feedbackComposeForm [type="submit"]').click()
     assert page.evaluate("feedbackState.rowId") != selected
-    assert not page.locator(f'.feedback-weeks [data-feedback-row="{selected}"]').count()
+    assert not page.locator(f'#feedbackActiveLesson option[value="{selected}"]').count()
     assert page.locator("#feedbackText").input_value()
+    open_calendar(page)
+    assert not page.locator(f'.feedback-weeks [data-feedback-row="{selected}"]').count()
 
 
 def test_corrupt_schedule_recovers_and_old_drafts_are_not_restored(feedback_page):
@@ -586,7 +626,6 @@ def test_corrupt_schedule_recovers_and_old_drafts_are_not_restored(feedback_page
 
 def test_message_download_and_drafts_controls_are_removed(feedback_page):
     page = feedback_page
-    page.locator('#feedbackComposeForm [type="submit"]').click()
     text = page.locator("#feedbackText").input_value()
     assert page.locator("[data-feedback-download]").count() == 0
     assert text
@@ -612,7 +651,8 @@ def test_absent_name_normalization_and_profile_isolation(feedback_page):
         "feedbackUniqueNames([' Маша ','маша','Маша','Иван  Иванов','Иван Иванов'])"
     )
     assert actual == ["Маша", "Иван Иванов"]
-    page.locator('#feedbackComposeForm [type="submit"]').click()
+    page.locator("#feedbackText").fill("Личная правка преподавателя")
+    assert page.evaluate("feedbackState.edited")
     base = urlsplit(page.url)
     page.goto(
         f"{base.scheme}://{base.netloc}/miniapp"
@@ -620,6 +660,7 @@ def test_absent_name_normalization_and_profile_isolation(feedback_page):
         wait_until="networkidle",
     )
     assert not page.evaluate("feedbackState.edited")
+    assert "Личная правка преподавателя" not in page.locator("#feedbackText").input_value()
     page.goto(
         f"{base.scheme}://{base.netloc}/miniapp?demo=1&demo_role=parent&feedback_preview=1",
         wait_until="networkidle",
@@ -629,6 +670,7 @@ def test_absent_name_normalization_and_profile_isolation(feedback_page):
 
 def test_course_change_preserves_incomplete_date(feedback_page):
     page = feedback_page
+    open_message_settings(page)
     page.locator('#feedbackComposeForm [name="date"]').fill("")
     course = page.locator("#feedbackCourse option").nth(1).get_attribute("value")
     page.locator("#feedbackCourse").select_option(course)
@@ -659,7 +701,9 @@ def test_bulk_schedule_intervals_validate_and_require_confirmation(feedback_page
     assert actual == "2026-10-31"
     page.locator('#feedbackScheduleForm [type="submit"]').click()
     page.reload(wait_until="networkidle")
-    assert page.locator("[data-feedback-row]").count() == 3
+    assert page.locator("#feedbackActiveLesson option").count() == 3
+    open_calendar(page)
+    assert page.locator(".feedback-weeks [data-feedback-row]").count() == 3
 
 
 def test_catalog_failure_is_retryable(feedback_page):
@@ -695,7 +739,7 @@ def test_malformed_storage_variants_are_safe_and_ignore_old_drafts(feedback_page
 
 def test_edits_keep_generated_metadata_until_message_is_regenerated(feedback_page):
     page = feedback_page
-    page.locator('#feedbackComposeForm [type="submit"]').click()
+    open_message_settings(page)
     original_date = page.evaluate("feedbackState.generated.date")
     page.locator('#feedbackComposeForm [name="date"]').fill("2026-11-01")
     page.locator("#feedbackText").fill("Редакция для прежнего занятия")
@@ -706,6 +750,7 @@ def test_edits_keep_generated_metadata_until_message_is_regenerated(feedback_pag
 def test_additional_parameters_are_removed_and_coin_switch_sets_format(feedback_page):
     page = feedback_page
     page.locator('[data-feedback-tab="manual"]').click()
+    go_content(page)
     assert (
         page.locator(
             '.feedback-advanced, #feedbackComposeForm [name="mode"], '
@@ -722,16 +767,17 @@ def test_additional_parameters_are_removed_and_coin_switch_sets_format(feedback_
 def test_astrocoin_checkbox_defaults_on_and_updates_text_without_regeneration(feedback_page):
     page = feedback_page
     page.locator('[data-feedback-tab="manual"]').click()
+    go_content(page)
     coins = page.locator('#feedbackComposeForm [name="coins"]')
     assert coins.is_checked()
     assert coins.is_visible()
     assert page.locator(".feedback-card-heading p, .feedback-checkbox small").count() == 0
-    submit = page.locator('#feedbackComposeForm [type="submit"]')
-    submit.click()
+    go_result(page)
     text = page.locator("#feedbackText").input_value()
     assert "Начислены астрокоины за урок №01" in text
     assert text.count("https://max.ru/id525601030904_3_bot") == 1
     page.locator("#feedbackText").fill(text + "\nМоя правка")
+    go_content(page)
     coins.uncheck()
     text = page.locator("#feedbackText").input_value()
     assert "астрокоин" not in text.lower()
@@ -745,15 +791,16 @@ def test_astrocoin_checkbox_defaults_on_and_updates_text_without_regeneration(fe
     page.locator('[data-feedback-tab="groups"]').click()
     page.locator("#confirmConfirmationButton").click()
     assert page.evaluate("feedbackState.coins")
-    submit.click()
+    assert page.locator("#feedbackText").is_visible()
     assert "Начислены астрокоины" in page.locator("#feedbackText").input_value()
 
 
 def test_selecting_lesson_restores_parameters_and_generates_feedback(feedback_page):
     page = feedback_page
     row = page.evaluate("feedbackSchedule(feedbackState.group).rows[3]")
-    page.locator(f'[data-feedback-row="{row["id"]}"]').click()
+    page.locator("#feedbackActiveLesson").select_option(row["id"])
     page.wait_for_function("feedbackState.generated?.lesson === 4")
+    open_message_settings(page)
     assert page.locator('#feedbackComposeForm [name="date"]').input_value() == row["date"]
     assert page.locator("#feedbackLesson").input_value() == str(row["lesson"])
     assert "урок №04" in page.locator("#feedbackText").input_value()
@@ -761,10 +808,10 @@ def test_selecting_lesson_restores_parameters_and_generates_feedback(feedback_pa
 
 def test_reopening_app_restores_feedback_text_settings_and_unsaved_schedule(feedback_page):
     page = feedback_page
-    page.locator("[data-feedback-row]").nth(3).click()
+    page.locator("#feedbackActiveLesson").select_option(index=3)
     page.wait_for_function("feedbackState.generated?.lesson === 4")
-    page.locator('#feedbackComposeForm [name="extraAbsent"]').fill("Маша")
-    page.locator('#feedbackComposeForm [name="extraAbsent"]').press("Tab")
+    page.locator('[name="extraAbsent"]').fill("Маша")
+    assert "Маша" in page.locator("#feedbackText").input_value()
     page.locator("#feedbackText").fill("Текст с ручными правками")
     open_feedback_schedule(page)
     page.locator('[data-feedback-schedule-row] [name="date"]').nth(5).fill("2026-12-03")
@@ -776,13 +823,15 @@ def test_reopening_app_restores_feedback_text_settings_and_unsaved_schedule(feed
     page.evaluate("window.dispatchEvent(new Event('pagehide'))")
     # MAX opens its original URL again, with no saved view query parameter.
     page.goto(page.url.replace("view=feedback", "view=dashboard"), wait_until="networkidle")
-    page.wait_for_selector("#feedbackText")
+    page.wait_for_selector("#feedbackText", state="attached")
     assert page.evaluate("state.view") == "feedback"
     assert page.evaluate("feedbackState.rowId") == selected
     assert page.locator("#feedbackText").input_value() == "Текст с ручными правками"
-    assert page.locator('#feedbackComposeForm [name="extraAbsent"]').input_value() == "Маша"
+    assert page.evaluate("feedbackState.extraAbsent") == "Маша"
     assert page.evaluate("feedbackState.coins") is True
-    assert page.locator(".feedback-schedule-settings").evaluate("e => e.open")
+    assert page.locator("#feedbackScheduleSettings").is_visible()
+    assert page.locator("#feedbackScheduleForm").is_visible()
+    assert not page.locator("#feedbackText").is_visible()
     assert page.locator(".feedback-series-settings").evaluate("e => e.open")
     assert (
         page.locator('[data-feedback-schedule-row] [name="date"]').nth(5).input_value()
@@ -827,7 +876,7 @@ def test_weekday_date_fill_skips_other_days_and_keeps_interval_option(feedback_p
     ]
 
 
-def test_weekday_series_handles_sunday_year_boundary_and_invalid_days(feedback_page):
+def test_weekday_series_skips_winter_break_and_rejects_invalid_days(feedback_page):
     result = feedback_page.evaluate("""() => {
       const course=feedbackState.course, catalog=feedbackState.catalog;
       const rows=feedbackSeries(course,'2026-12-31',1,1,4,0,catalog,[0,1,0]);
@@ -838,7 +887,7 @@ def test_weekday_series_handles_sunday_year_boundary_and_invalid_days(feedback_p
       return {dates:rows.map(r=>r.date),rejected};
     }""")
     assert result == {
-        "dates": ["2027-01-03", "2027-01-04", "2027-01-10", "2027-01-11"],
+        "dates": ["2027-01-10", "2027-01-11", "2027-01-17", "2027-01-18"],
         "rejected": True,
     }
 
@@ -846,11 +895,14 @@ def test_weekday_series_handles_sunday_year_boundary_and_invalid_days(feedback_p
 def test_manual_workspace_resumes_but_leaving_feedback_disables_resume(feedback_page):
     page = feedback_page
     page.locator('[data-feedback-tab="manual"]').click()
+    go_content(page)
     page.locator('#feedbackComposeForm [name="extraAbsent"]').fill("Иван")
-    page.locator('#feedbackComposeForm [type="submit"]').click()
+    go_result(page)
     text = page.locator("#feedbackText").input_value()
     page.reload(wait_until="networkidle")
     assert page.evaluate("feedbackState.tab") == "manual"
+    assert page.locator('[data-feedback-stage="result"]').is_visible()
+    assert page.locator("#feedbackText").is_visible()
     assert page.locator("#feedbackText").input_value() == text
     page.evaluate("setView('dashboard')")
     page.reload(wait_until="networkidle")
@@ -860,11 +912,13 @@ def test_manual_workspace_resumes_but_leaving_feedback_disables_resume(feedback_
 def test_coin_switch_updates_absence_instructions_and_preserves_manual_text(feedback_page):
     page = feedback_page
     page.locator('[data-feedback-tab="manual"]').click()
+    go_content(page)
     page.locator('#feedbackComposeForm [name="extraAbsent"]').fill("Иван")
-    page.locator('#feedbackComposeForm [type="submit"]').click()
+    go_result(page)
     text = page.locator("#feedbackText").input_value()
     assert "за 30 минут" in text
     page.locator("#feedbackText").fill(text + "\nМоя правка")
+    go_content(page)
     page.locator('#feedbackComposeForm [name="coins"]').uncheck()
     changed = page.locator("#feedbackText").input_value()
     assert "свяжитесь с преподавателем" in changed
@@ -880,12 +934,10 @@ def test_feedback_scroll_position_survives_reopening(feedback_page):
     row_id = page.evaluate("feedbackSchedule(feedbackState.group).rows[8].id")
     page.locator("#feedbackActiveLesson").select_option(row_id)
     page.wait_for_function("feedbackState.lesson===9")
-    page.locator(".feedback-generate").click()
     page.locator("#feedbackText").fill("Длинный текст\n" * 150)
     page.evaluate("""() => {
       const text=document.querySelector('#feedbackText');
       text.scrollTop=160; text.setSelectionRange(20,30);
-      document.querySelector('.feedback-weeks').scrollLeft=350;
       window.scrollTo(0,400);
       window.dispatchEvent(new Event('pagehide'));
     }""")
@@ -900,15 +952,14 @@ def test_feedback_scroll_position_survives_reopening(feedback_page):
     ]
 
 
-def test_feedback_titles_badge_and_enabled_teacher_navigation(feedback_page):
+def test_feedback_group_workspace_and_enabled_teacher_navigation(feedback_page):
     page = feedback_page
-    assert (
-        page.locator(".feedback-compose-card .feedback-card-heading").inner_text() == "1\nНастройки"
-    )
-    assert (
-        page.locator(".feedback-output-card .feedback-card-heading").inner_text()
-        == "2\nОбратная связь"
-    )
+    assert page.locator("#feedbackGroupSelect").is_visible()
+    assert page.locator("#feedbackActiveLesson").is_visible()
+    assert page.locator("#feedbackText").is_visible()
+    assert page.locator("#feedbackText").is_editable()
+    assert page.locator("#feedbackText").input_value()
+    assert page.locator("[data-feedback-copy]").is_enabled()
     assert page.locator("#feedbackView .feedback-preview-badge").count() == 0
     result = page.evaluate("""() => {
       apiContext.demoMode=false;
@@ -937,7 +988,8 @@ def test_feedback_chrome_is_compact_and_unnecessary_labels_are_removed(feedback_
     ]:
         assert removed not in text
     assert page.locator("#feedbackOutputMeta").is_visible()
-    assert page.locator(".feedback-weeks button").first.bounding_box()["height"] < 165
+    assert not page.locator(".feedback-weeks").is_visible()
+    assert page.locator("#feedbackActiveLesson").bounding_box()["height"] < 165
     open_feedback_schedule(page)
     page.locator('[data-feedback-schedule-row] [name="skipped"]').nth(1).check()
     disabled = page.locator(".feedback-disabled-row")
@@ -945,22 +997,22 @@ def test_feedback_chrome_is_compact_and_unnecessary_labels_are_removed(feedback_
     assert disabled.evaluate("e=>getComputedStyle(e).backgroundColor") != "rgb(255, 255, 255)"
 
 
-def test_mouse_wheel_scrolls_lessons_only_when_the_strip_can_move(feedback_page):
+def test_calendar_shows_all_lessons_and_closes_after_selection(feedback_page):
     page = feedback_page
-    result = page.evaluate("""() => {
-      const strip=document.querySelector('.feedback-weeks');
-      strip.style.scrollSnapType='none'; strip.scrollLeft=0;
-      const wheel=new WheelEvent('wheel',{deltaY:180,bubbles:true,cancelable:true});
-      strip.dispatchEvent(wheel);
-      const moved=strip.scrollLeft>0 && wheel.defaultPrevented;
-      strip.scrollLeft=strip.scrollWidth;
-      const edge=new WheelEvent('wheel',{deltaY:180,bubbles:true,cancelable:true});
-      strip.dispatchEvent(edge);
-      const zoom=new WheelEvent('wheel',{deltaY:-180,ctrlKey:true,bubbles:true,cancelable:true});
-      strip.dispatchEvent(zoom);
-      return {moved,edgeAllowed:!edge.defaultPrevented,zoomAllowed:!zoom.defaultPrevented};
-    }""")
-    assert result == {"moved": True, "edgeAllowed": True, "zoomAllowed": True}
+    lesson = page.locator("#feedbackActiveLesson")
+    previous_text = page.locator("#feedbackText").input_value()
+    open_calendar(page)
+    calendar = page.locator("dialog .feedback-weeks")
+    rows = calendar.locator("[data-feedback-row]")
+    assert rows.count() == lesson.locator("option").count()
+    assert rows.first.bounding_box()["height"] < 165
+    selected = rows.last.get_attribute("data-feedback-row")
+    assert selected != lesson.input_value()
+    rows.last.click()
+    assert not calendar.is_visible()
+    assert lesson.input_value() == selected
+    assert page.evaluate("feedbackState.rowId") == selected
+    assert page.locator("#feedbackText").input_value() != previous_text
 
 
 def test_custom_lesson_is_appended_editable_persisted_with_template_only(feedback_page):
@@ -976,7 +1028,8 @@ def test_custom_lesson_is_appended_editable_persisted_with_template_only(feedbac
     row = page.evaluate("feedbackSchedule(feedbackState.group).rows.at(-1)")
     assert row["lesson"] is None and row["topic"] == "Встреча с разработчиком"
     assert page.evaluate("feedbackSchedule(feedbackState.group).rows.length") == original + 1
-    page.locator(f'[data-feedback-row="{row["id"]}"]').click()
+    page.locator("#feedbackActiveLesson").select_option(row["id"])
+    open_message_settings(page)
     assert page.locator(".feedback-generate").inner_text() == "Подготовить шаблон"
     assert page.locator("#feedbackText").is_enabled()
     template = page.locator("#feedbackText").input_value()
@@ -987,8 +1040,10 @@ def test_custom_lesson_is_appended_editable_persisted_with_template_only(feedbac
     page.reload(wait_until="networkidle")
     assert page.evaluate("feedbackState.rowId") == row["id"]
     assert page.locator("#feedbackText").input_value() == "Моя ОС для своего занятия"
+    open_message_settings(page)
     assert page.locator(".feedback-generate").is_visible()
-    assert "Встреча с разработчиком" in page.locator(".feedback-weeks").inner_text()
+    selected = page.locator("#feedbackActiveLesson option:checked")
+    assert "Встреча с разработчиком" in selected.text_content()
     open_feedback_schedule(page)
     topic.fill("Экскурсия")
     page.locator('#feedbackScheduleForm [type="submit"]').click()
@@ -1013,31 +1068,48 @@ def test_mobile_feedback_schedule_and_custom_lesson_are_usable(feedback_page, wi
     page.locator('#feedbackScheduleForm [type="submit"]').click()
     page.wait_for_function("!feedbackState.editorDirty")
     row_id = page.evaluate("feedbackSchedule(feedbackState.group).rows.at(-1).id")
-    if width <= 640:
-        page.locator("#feedbackActiveLesson").select_option(row_id)
-        page.wait_for_function("feedbackState.customTopic !== ''")
-    else:
-        page.locator(f'[data-feedback-row="{row_id}"]').click()
+    page.locator("#feedbackActiveLesson").select_option(row_id)
+    page.wait_for_function("feedbackState.customTopic !== ''")
     assert page.locator("#feedbackText").is_enabled()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
 
 
-def test_mobile_feedback_result_replaces_compose_and_allows_switching_groups(feedback_page):
+@pytest.mark.parametrize("width", [390, 1440])
+def test_group_message_is_ready_and_next_group_cycles_with_absences(feedback_page, width):
     page = feedback_page
-    page.set_viewport_size({"width": 390, "height": 844})
+    page.set_viewport_size({"width": width, "height": 844})
     group = page.locator("#feedbackGroupSelect")
     assert group.is_visible()
     assert not page.locator(".feedback-group-grid").is_visible()
     group.select_option(index=0)
-    assert not page.locator(".feedback-output-card").is_visible()
-    page.locator(".feedback-generate").click()
-    assert not page.locator(".feedback-compose-card").is_visible()
+    assert page.locator("#feedbackActiveLesson").is_visible()
     assert page.locator("#feedbackText").is_visible()
+    assert page.locator("#feedbackText").is_editable()
+    assert page.locator("#feedbackText").input_value()
     assert page.locator("[data-feedback-copy]").is_enabled()
-    actions = [text.strip() for text in page.locator(".feedback-output-actions button").all_text_contents()]
-    assert actions == ["Скопировать", "Следующая группа"]
-    next_group = page.get_by_role("button", name="Следующая группа")
-    next_name = next_group.get_attribute("data-feedback-group")
+    assert page.locator("[data-feedback-copy]").inner_text().strip() == "Скопировать"
+    next_group = page.locator("[data-feedback-next]")
+    assert next_group.inner_text().strip() == "Следующая группа"
+    groups = group.locator("option").evaluate_all("options => options.map(o => o.value)")
+    assert len(groups) > 1
+    absent = page.locator('[name="absent"]').first
+    extra = page.locator('[name="extraAbsent"]')
+    name = absent.input_value()
+    page.locator(".feedback-student-chips label").first.click()
+    extra.fill("Марина")
+    text = page.locator("#feedbackText").input_value()
+    assert name in text and "Марина" in text
+    for next_name in groups[1:]:
+        next_group.click()
+        assert group.input_value() == next_name
+        assert page.locator("#feedbackActiveLesson").is_visible()
+        assert page.locator("#feedbackText").is_visible()
+        assert page.locator("#feedbackText").input_value()
+        assert page.locator("[data-feedback-copy]").is_enabled()
+        assert not page.locator('[name="absent"]:checked').count()
+        assert not extra.input_value()
+        assert "Марина" not in page.locator("#feedbackText").input_value()
     next_group.click()
-    assert group.input_value() == next_name
-    assert not page.locator(".feedback-output-card").is_visible()
+    assert group.input_value() == groups[0]
+    assert absent.is_checked() and extra.input_value() == "Марина"
+    assert page.locator("#feedbackText").input_value() == text

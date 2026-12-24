@@ -9,10 +9,12 @@ from app.models.student import Student, StudentAccessLink
 from app.models.tenant import Tenant
 from app.services.student_access_policy import student_access_window
 
-NOT_LINKED_MESSAGE = (
-    "Этот аккаунт MAX ещё не подключён. Родителю нужно открыть персональную ссылку "
-    "из письма школы и выбрать «Я родитель» в боте. Ученику — открыть свой QR-код у преподавателя."
+BINDING_INSTRUCTIONS = (
+    "Родителю нужно открыть ссылку из письма или сообщения школы. "
+    "Ученику — отсканировать свой QR-код у родителя или преподавателя. "
+    "Сотруднику — открыть персональную ссылку от школы."
 )
+NOT_LINKED_MESSAGE = f"Этот аккаунт MAX ещё не подключён. {BINDING_INSTRUCTIONS}"
 SCHOOL_UNAVAILABLE_MESSAGE = (
     "Школа из ссылки недоступна. Откройте свежую ссылку из письма школы. "
     "Если это не помогло, обратитесь к администратору."
@@ -48,8 +50,8 @@ async def denied_binding_reason(
         if any(student.id not in parents for _, student in eligible):
             return "parent_required", (
                 "Профиль ученика привязан. Чтобы открыть личный кабинет, родителю нужно "
-                "перейти по персональной ссылке из письма школы и завершить подключение "
-                "в боте. После этого нажмите «Проверить доступ»."
+                "перейти по ссылке из письма школы или от преподавателя. "
+                "Когда родитель получит сообщение о подключении, нажмите «Проверить доступ»."
             )
         if any(link.sponsor_access_link_id is not None
                and link.sponsor_access_link_id not in parent_ids for link, _ in eligible):
@@ -71,15 +73,10 @@ async def denied_binding_reason(
         revoked_reason = rows[0][0].revoked_reason
         if revoked_reason == "bot_stopped":
             return "bot_stopped", (
-                "Подключение отключилось после остановки бота в MAX. Откройте бота "
-                "и запустите его снова. Родителю нужно пройти по ссылке из письма школы, "
-                "а ученику — открыть свой QR-код у преподавателя."
+                f"После остановки бота нужно подключиться заново. {BINDING_INSTRUCTIONS}"
             )
         if revoked_reason == "registration_reset":
-            return "registration_reset", (
-                "Подключение было сброшено для повторной регистрации. Родителю нужно "
-                "открыть ссылку из письма школы, а ученику — свой QR-код у преподавателя."
-            )
+            return "registration_reset", f"Подключение сброшено. {BINDING_INSTRUCTIONS}"
         if revoked_reason in {"sponsor_revoked", "sponsor_bot_stopped"}:
             return "parent_disconnected", (
                 "Подключение родителя отключено. Попросите родителя снова открыть ссылку "

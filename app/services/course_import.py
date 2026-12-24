@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy import select
@@ -27,6 +28,12 @@ def load_course_catalog(path: str | Path) -> dict[str, dict[str, dict[str, str]]
     if not isinstance(payload, dict):
         raise CourseImportError("Корень файла курсов должен быть JSON-объектом")
     return payload
+
+
+@lru_cache(maxsize=1)
+def catalog_course_names(path: str) -> tuple[str, ...]:
+    # Keep only the names, not the lesson bodies, between registry requests.
+    return tuple(load_course_catalog(path))
 
 
 def lesson_number_from_name(name: str, fallback: int) -> int:

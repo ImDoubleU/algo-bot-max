@@ -151,6 +151,7 @@ async function importCrmStudents(dryRun) {
     } else {
       await loadSession();
       state.adminStudents = [];
+      state.studentOptions = null;
       state.adminStudentsLoaded = false;
       state.adminStudentsError = "";
       state.adminHistoryLoaded = false;
@@ -3010,6 +3011,10 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  if (target.dataset.profileInvitation) {
+    void handleProfileInvitation(target);
+    return;
+  }
   const parentInvitationStudentId = target.dataset.openParentInvitation;
   if (parentInvitationStudentId) {
     openParentInvitationPreview(parentInvitationStudentId);

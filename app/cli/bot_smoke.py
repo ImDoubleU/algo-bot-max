@@ -2,33 +2,30 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
+from unittest.mock import Mock, patch
 
 from app.bot.backend_client import AccessBackendClient
 from app.bot.max_long_polling import simulate_callback, simulate_command
-from app.core.config import get_settings, is_placeholder
+from app.core.config import get_settings
 
-DEFAULT_OFFLINE_COMMANDS = ("/start",)
-DEFAULT_BACKEND_COMMANDS = ("/start",)
-DEFAULT_CALLBACKS = ("help",)
+# A pasted invitation is ordinary text. Only a bot_started update may bind an account.
 PROFILE_COMMANDS = {
-    "basic": DEFAULT_BACKEND_COMMANDS,
-    "store": DEFAULT_BACKEND_COMMANDS,
-    "ops": DEFAULT_BACKEND_COMMANDS,
+    "basic": ("/start", "Привет", "cid_123456"),
+    "store": ("/shop", "/orders"),
+    "ops": ("/menu", "/help"),
 }
 PROFILE_CALLBACKS = {
-    "basic": DEFAULT_CALLBACKS,
-    "store": DEFAULT_CALLBACKS,
-    "ops": DEFAULT_CALLBACKS,
+    "basic": ("help", "menu", "support:start", "support:reply:1"),
+    "store": ("miniapp:open",),
+    "ops": ("knowledge", "role:parent", "staff_join:approve:1"),
 }
 SMOKE_PROFILES = tuple(PROFILE_COMMANDS)
 ALL_PROFILE = "all"
-BACKEND_FAILURE_MARKERS = (
-    "Backend API не подключен",
-    "Не получилось",
-    "MAX_BACKEND_API_BASE",
-)
 
 
 def response_summary(response: dict[str, Any]) -> dict[str, Any]:
@@ -52,15 +49,6 @@ def error_result(name: str, message: str, **details: Any) -> dict[str, Any]:
     }
 
 
-def response_status(response: dict[str, Any], *, backend_required: bool) -> str:
-    text = str(response.get("text") or "")
-    if not text.strip():
-        return "error"
-    if backend_required and any(marker in text for marker in BACKEND_FAILURE_MARKERS):
-        return "error"
-    return "ok"
-
-
 def profile_checks(profile: str) -> tuple[list[str], list[str]]:
     profiles = SMOKE_PROFILES if profile == ALL_PROFILE else (profile,)
     commands = list(
@@ -80,72 +68,33 @@ def profile_checks(profile: str) -> tuple[list[str], list[str]]:
     return commands, callbacks
 
 
-def run_command_check(
-    *,
-    command_text: str,
-    user_id: int,
-    backend_client: AccessBackendClient | None,
-    default_tenant_slug: str,
-    backend_required: bool,
+def check_silence(
+    kind: str, value: str, *, user_id: int, with_backend: bool, default_tenant_slug: str,
 ) -> dict[str, Any]:
-    name = f"command:{command_text}"
+    name = f"{kind}:{value}"
+    # A configured backend must not receive the message either. Keep this CLI offline.
+    backend = Mock(spec=AccessBackendClient) if with_backend else None
+    options = {
+        "user_id": user_id,
+        "backend_client": backend,
+        "default_tenant_slug": default_tenant_slug,
+    }
     try:
-        response = simulate_command(
-            command_text=command_text,
-            user_id=user_id,
-            backend_client=backend_client,
-            default_tenant_slug=default_tenant_slug,
-        )
-    except Exception as exc:  # noqa: BLE001
+        if kind == "command":
+            response = simulate_command(command_text=value, **options)
+        else:
+            response = simulate_callback(payload=value, **options)
+    except Exception as exc:
         return error_result(name, str(exc), error_type=exc.__class__.__name__)
 
-    status = response_status(response, backend_required=backend_required)
-    result = {
-        "name": name,
-        "status": status,
-        **response_summary(response),
-    }
-    if status != "ok":
-        result["text"] = str(response.get("text") or "")
-    return result
+    if backend is not None and backend.method_calls:
+        return error_result(name, f"Unexpected backend call: {backend.method_calls[0][0]}")
+    if response != {}:
+        return error_result(name, "Unexpected bot reply", response=response_summary(response))
 
-
-def run_callback_check(
-    *,
-    payload: str,
-    user_id: int,
-    backend_client: AccessBackendClient | None,
-    default_tenant_slug: str,
-    backend_required: bool,
-) -> dict[str, Any]:
-    name = f"callback:{payload}"
-    try:
-        response = simulate_callback(
-            payload=payload,
-            user_id=user_id,
-            backend_client=backend_client,
-            default_tenant_slug=default_tenant_slug,
-        )
-    except Exception as exc:  # noqa: BLE001
-        return error_result(name, str(exc), error_type=exc.__class__.__name__)
-
-    status = response_status(response, backend_required=backend_required)
-    callback_id = response.get("callback_id")
-    if not callback_id:
-        status = "error"
-    result = {
-        "name": name,
-        "status": status,
-        "callback_answered": bool(callback_id),
-        "notification": response.get("notification"),
-        **response_summary(response),
-    }
-    if status != "ok":
-        result["text"] = (
-            str(response.get("text") or "")
-            if callback_id
-            else "Callback did not use answer_callback"
-        )
+    result = {"name": name, "status": "ok", **response_summary(response)}
+    if kind == "callback":
+        result.update(callback_answered=False, notification=None)
     return result
 
 
@@ -157,70 +106,27 @@ def run_smoke(
     commands: list[str] | None = None,
     callbacks: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    settings = get_settings()
-    default_tenant_slug = settings.default_tenant_slug
+    if commands is None and callbacks is None:
+        commands, callbacks = profile_checks(profile)
 
-    has_explicit_checks = commands is not None or callbacks is not None
-
-    if profile != "basic" and not with_backend and not has_explicit_checks:
+    tenant_slug = get_settings().default_tenant_slug
+    with TemporaryDirectory() as directory, patch.dict(
+        os.environ, MAX_ONBOARDING_STATE_PATH=str(Path(directory) / "onboarding.sqlite3"),
+    ):
         return [
-            error_result(
-                "smoke_profile",
-                f"profile '{profile}' requires --with-backend or explicit --command/--callback",
+            check_silence(
+                kind, value, user_id=user_id, with_backend=with_backend,
+                default_tenant_slug=tenant_slug,
             )
+            for kind, values in (("command", commands), ("callback", callbacks))
+            for value in values or []
         ]
-
-    backend_client: AccessBackendClient | None = None
-    if with_backend:
-        if is_placeholder(settings.max_backend_api_base):
-            return [
-                error_result(
-                    "backend_config",
-                    "MAX_BACKEND_API_BASE is not configured.",
-                    mode="backend",
-                )
-            ]
-        backend_client = AccessBackendClient(
-            settings.max_backend_api_base,
-            timeout_seconds=settings.max_backend_timeout_seconds,
-        )
-
-    results: list[dict[str, Any]] = []
-    if has_explicit_checks:
-        selected_commands = commands or []
-        selected_callbacks = callbacks or []
-    else:
-        if with_backend:
-            selected_commands, selected_callbacks = profile_checks(profile)
-        else:
-            selected_commands = list(DEFAULT_OFFLINE_COMMANDS)
-            selected_callbacks = list(DEFAULT_CALLBACKS)
-
-    for command_text in selected_commands:
-        results.append(
-            run_command_check(
-                command_text=command_text,
-                user_id=user_id,
-                backend_client=backend_client,
-                default_tenant_slug=default_tenant_slug,
-                backend_required=with_backend,
-            )
-        )
-    for payload in selected_callbacks:
-        results.append(
-            run_callback_check(
-                payload=payload,
-                user_id=user_id,
-                backend_client=backend_client,
-                default_tenant_slug=default_tenant_slug,
-                backend_required=with_backend,
-            )
-        )
-    return results
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run local smoke checks for MAX bot.")
+    parser = argparse.ArgumentParser(
+        description="Check offline that the MAX bot ignores chat messages and old buttons."
+    )
     parser.add_argument(
         "--user-id",
         type=int,
@@ -230,28 +136,25 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--with-backend",
         action="store_true",
-        help="Use MAX_BACKEND_API_BASE and run smoke through the backend API client.",
+        help="Use a simulated backend and fail if the bot tries to call it.",
     )
     parser.add_argument(
         "--profile",
         choices=sorted((*SMOKE_PROFILES, ALL_PROFILE)),
         default="basic",
-        help=(
-            "Read-only smoke profile to run when explicit commands are not provided. "
-            "Use all to run every backend scenario."
-        ),
+        help="Local scenarios to run when no explicit command or callback is provided.",
     )
     parser.add_argument(
         "--command",
         action="append",
         dest="commands",
-        help="Additional or custom command to simulate. Can be passed multiple times.",
+        help="Chat message or command to simulate. Can be passed multiple times.",
     )
     parser.add_argument(
         "--callback",
         action="append",
         dest="callbacks",
-        help="Additional or custom callback payload to simulate. Can be passed multiple times.",
+        help="Legacy button payload to simulate. Can be passed multiple times.",
     )
     parser.add_argument(
         "--json",
@@ -285,7 +188,8 @@ def main() -> int:
         )
     else:
         for item in results:
-            print(f"{item['status']}: {item['name']} - {item['first_line']}")
+            detail = item["first_line"] or "ignored"
+            print(f"{item['status']}: {item['name']} - {detail}")
 
     return 1 if has_errors else 0
 

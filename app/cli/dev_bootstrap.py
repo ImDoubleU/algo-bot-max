@@ -53,18 +53,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--with-backend-smoke",
         action="store_true",
-        help="Run bot_smoke through MAX_BACKEND_API_BASE. Requires backend API to be running.",
+        help="Simulate a backend and verify that chat messages and old buttons never call it.",
     )
     parser.add_argument(
         "--backend-smoke-profile",
         choices=(*BACKEND_SMOKE_PROFILES, "all"),
         default="basic",
-        help="Read-only bot_smoke profile for backend smoke runs. Use all for every profile.",
+        help="Offline bot_smoke profile. Use all to check every scenario.",
     )
     parser.add_argument(
         "--start-backend-smoke",
         action="store_true",
-        help="Temporarily start uvicorn and run backend smoke against it.",
+        help="Start a temporary local API for a health check, then run offline bot checks.",
     )
     parser.add_argument(
         "--allow-non-sqlite",

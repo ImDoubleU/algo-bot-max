@@ -1,0 +1,264 @@
+/* Profile navigation and fields are independent of the student list and bulk form. */
+.staff-student-history:has(.student-profile-page) { overflow:clip; border-radius:18px; }
+.student-profile-page {
+  --sp-line:#e9e6f0; --sp-muted:#6b647d; --sp-pad:clamp(16px,2vw,26px);
+  display:grid; grid-template-columns:minmax(0,1fr); min-width:0;
+  background:white; border-radius:18px; padding:0 var(--sp-pad) var(--sp-pad);
+  scroll-margin-top:78px;
+}
+.student-profile-page [hidden], .student-profile-page:has([data-profile-panel=data]:not([hidden])) .sp-edit { display:none !important; }
+.student-profile-page :is(h3,h4,p) { margin:0; }
+.student-profile-page svg { width:18px; height:18px; flex:none; }
+.student-profile-page :is(.primary-action,.secondary-action) { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:10px 20px; border-radius:10px; }
+.student-profile-page button:focus-visible, .student-profile-page summary:focus-visible { outline:2px solid #9a6be6; outline-offset:2px; }
+.student-profile-page button:hover { transform:none; }
+.sp-top, .sp-top button, .sp-identity, .sp-balance, .sp-block > h4, .sp-ids summary, .student-profile-savebar { display:flex; align-items:center; gap:9px; }
+.sp-top { justify-content:space-between; min-height:64px; }
+.sp-top button, .student-profile-tabs button, .sp-balance, .sp-person {
+  border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; padding:0; min-height:44px;
+}
+.sp-top button { color:var(--sp-muted); font-weight:600; font-size:14px; border-radius:9px; }
+.sp-top .sp-edit { color:var(--brand-purple); }
+.sp-top button:hover { color:var(--brand-purple-dark); }
+.sp-identity { gap:16px; padding:6px 0 24px; }
+.sp-avatar {
+  display:grid; place-items:center; width:68px; height:68px; border-radius:22px; color:white;
+  background:linear-gradient(140deg,#8b5ae4,#5c26b0); font-size:24px; font-weight:740; flex:none;
+}
+.sp-name { display:grid; gap:7px; justify-items:start; min-width:0; flex:1; }
+.sp-name h3 { font-size:clamp(20px,2.1vw,28px); letter-spacing:-.6px; line-height:1.2; overflow-wrap:anywhere; }
+.sp-name .student-registry-status { width:fit-content; padding:4px 9px; line-height:1.25; border-radius:20px; font-size:12px; }
+.sp-balance { padding:12px 14px; background:#fff7d8; border-radius:15px; color:#48330c; font-size:18px; white-space:nowrap; }
+.sp-balance:hover { background:#ffefb4; }
+.sp-balance svg { width:16px; }
+.sp-coin { display:grid; place-items:center; border-radius:50%; width:26px; height:26px; background:white; border:3px solid #ffc934; color:var(--brand-purple); font-size:14px; font-weight:900; }
+.student-profile-tabs { display:flex; gap:clamp(12px,2.1vw,32px); border-bottom:1px solid var(--sp-line); }
+.student-profile-tabs button {
+  transition:none;
+  display:inline-flex; align-items:center; justify-content:center; gap:8px; flex:none;
+  color:var(--sp-muted); font-size:14px; font-weight:650; border-radius:0; padding:10px 2px 14px;
+  border-bottom:3px solid transparent; margin-bottom:-1px;
+}
+.student-profile-tabs button:hover, .student-profile-tabs button[aria-pressed=true] { color:var(--brand-purple); }
+.student-profile-tabs button[aria-pressed=true] { border-bottom-color:currentColor; }
+.sp-overview, .student-profile-form {
+  display:grid; align-items:start; grid-template-columns:repeat(2,minmax(0,1fr));
+  column-gap:clamp(18px,3vw,54px);
+}
+.sp-block { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:18px; padding:24px 0 4px; }
+.sp-block > h4 { font-size:17px; font-weight:700; line-height:1.4; }
+.sp-block > h4 svg { color:var(--brand-purple); }
+.sp-block > h4 small { color:var(--sp-muted); font-weight:500; }
+.sp-facts { display:grid; min-width:0; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
+.student-profile-fact { min-width:0; display:grid; align-content:start; gap:5px; }
+.student-profile-fact small { font-size:13px; font-weight:450; line-height:1.4; color:var(--sp-muted); }
+.student-profile-fact strong { overflow-wrap:anywhere; font-size:15px; line-height:1.45; font-weight:600; }
+.sp-connections { display:grid; gap:7px; }
+.sp-person {
+  width:100%; min-width:0; border-radius:12px; text-align:left; font-size:14px; font-weight:600;
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center;
+  gap:10px; padding:12px 14px; background:#f7f6fb;
+}
+.sp-person svg { color:var(--sp-muted); }
+.sp-person-detail { display:block; margin-top:3px; font-size:13px; font-weight:450; line-height:1.35; color:var(--sp-muted); overflow-wrap:anywhere; }
+.sp-person:hover { background:#f1ebfc; }
+.sp-person small { display:flex; gap:6px; align-items:center; font-size:12px; font-weight:550; }
+.sp-person small::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; }
+.sp-online { color:#087760; }
+.sp-offline { color:#806226; }
+.sp-access-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.sp-access-person { display:flex; flex-direction:column; gap:12px; border:1px solid var(--sp-line); border-radius:14px; padding:16px; }
+.sp-access-person header, .sp-access-person h4 { display:flex; align-items:center; gap:8px; }
+.sp-access-person header { flex-wrap:wrap; justify-content:space-between; }
+.sp-access-person h4 { margin:0; font-size:16px; }
+.sp-access-person h4 svg { color:var(--brand-purple); }
+.sp-access-person header span { font-size:12px; font-weight:600; padding:4px 9px; border-radius:14px; }
+.sp-access-person .sp-online { background:#e1f7f0; }
+.sp-access-person .sp-offline { background:#fff5da; }
+.sp-access-info { display:grid; gap:5px; font-size:13px; color:var(--sp-muted); overflow-wrap:anywhere; }
+.sp-access-info strong { color:var(--ink); font-size:15px; font-weight:600; }
+.sp-access-info:empty { display:none; }
+.sp-access-person .secondary-action { margin-top:auto; color:var(--brand-purple); background:#f6f2ff; border:1px solid #e6dcfc; font-size:14px; }
+.sp-access-person .secondary-action:hover { background:#eee6ff; }
+.sp-access-person .secondary-action[aria-busy] { cursor:progress; opacity:.65; }
+.sp-contact-missing { color:var(--sp-muted); font-size:14px; }
+.student-create-form .student-choice-label { color:var(--muted); font-size:11px; font-weight:700; }
+.student-choice-field select { text-overflow:ellipsis; }
+.sp-dates { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.student-profile-form .student-profile-fields { align-items:start; gap:16px 14px; }
+.student-profile-page :is(.student-profile-fields,.student-balance-form) :is(input, select) {
+  height:46px; border-radius:10px; border-color:#dcd8e6; text-overflow:ellipsis; color:var(--ink); font-size:15px;
+}
+.student-profile-page :is(.student-profile-fields,.student-balance-form) :is(label > span,.student-choice-label) { font-size:13px; font-weight:600; color:#504a60; line-height:1.4; }
+.sp-ids { grid-column:1/-1; margin-top:22px; background:#f7f6fb; border-radius:12px; }
+.sp-ids summary { min-height:50px; padding:12px 16px; list-style:none; cursor:pointer; font-weight:600; font-size:14px; }
+.sp-ids summary::-webkit-details-marker { display:none; }
+.sp-ids summary svg { color:var(--brand-purple); }
+.sp-ids summary svg:last-child { margin-left:auto; }
+.sp-ids[open] summary svg:last-child { transform:rotate(180deg); }
+.sp-ids .student-profile-fields { grid-template-columns:repeat(2,minmax(0,1fr)); padding:4px 16px 18px; }
+.student-profile-page .sp-ids input[readonly] { background:#eeecf5; color:#514963; border-color:transparent; }
+.sp-warning { background:#fff5da; color:#764c00; font-size:13px; padding:10px 12px; border-radius:10px; line-height:1.45; }
+.student-profile-savebar {
+  grid-column:1/-1; justify-content:end; margin-top:16px; padding:14px 0 12px;
+  border-top:1px solid var(--sp-line); background:white; position:sticky; bottom:0; z-index:2;
+}
+.sp-finance { min-width:0; container-type:inline-size; font-variant-numeric:tabular-nums; }
+.sp-account-grid {
+  display:grid; gap:16px; margin-top:22px;
+  grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-areas:"wallet bank" "adjust adjust";
+  row-gap:0;
+}
+.sp-account-grid h4 { display:flex; align-items:center; gap:9px; margin:0; font-size:16px; line-height:24px; }
+.sp-wallet, .sp-finance .student-bank-history {
+  display:flex; min-width:0; flex-direction:column; padding:22px 24px; gap:12px; border-radius:18px;
+}
+.sp-wallet {
+  position:relative; isolation:isolate; overflow:hidden; grid-area:wallet; color:white;
+  background:linear-gradient(115deg,#5121ac 2%,#7338ce 69%,#864ce4);
+}
+.sp-wallet h4 { color:#f3ecff; min-height:28px; }
+.sp-wallet-art {
+  position:absolute; right:-51px; top:-54px; width:214px; height:214px;
+  z-index:-1; border-radius:50%; border:1px solid #ffffff33; transform:rotate(15deg);
+  box-shadow:0 0 0 24px #ffffff09,0 0 0 52px #ffffff08;
+}
+.sp-wallet-art b {
+  position:absolute; left:60px; top:71px; width:72px; height:72px; border-radius:50%; display:grid;
+  place-items:center; font-size:40px; font-weight:900; line-height:1; color:#6c32c6;
+  border:5px solid #ffdc65; background:linear-gradient(140deg,white,#f3eaff);
+  box-shadow:inset 0 0 0 2px #f4ad30,2px 4px 0 #f6aa26,0 10px 24px #34176655;
+}
+.sp-wallet-art::before,.sp-wallet-art::after { content:"✦"; position:absolute; color:#ffdd5f; font-size:20px; top:77px; left:30px; }
+.sp-wallet-art::after { color:white; top:146px; left:134px; font-size:16px; }
+.sp-money { display:block; font-size:clamp(28px,4.2cqi,38px); font-weight:750; line-height:1.12; letter-spacing:-1px; }
+.sp-money small { font-size:.57em; letter-spacing:0; font-weight:650; }
+.sp-wallet .sp-money { color:white; }
+.sp-wallet-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:auto; }
+[data-wallet-total] { display:grid; gap:3px; font-size:13px; color:#eee4ff; }
+[data-wallet-total]:empty { display:none; }
+[data-wallet-total] b { color:white; font-size:16px; }
+.sp-adjust {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; color:#211638;
+  background:var(--brand-yellow,#ffd641); border:0; min-height:42px; padding:9px 14px; border-radius:11px;
+  font:inherit; font-size:14px; font-weight:700; cursor:pointer;
+}
+.sp-adjust:is(:hover,[aria-expanded=true]) { background:#ffe47c; }
+.sp-wallet .sp-adjust:focus-visible { outline-color:white; }
+.sp-finance .student-bank-history { grid-area:bank; border:1px solid #ded5ee; background:#faf8ff; }
+.sp-bank-head,.sp-bank-amounts,.sp-bank-dates { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+.sp-bank-head h4 svg { color:var(--brand-purple); }
+.sp-bank-head span { background:#ebe3fc; color:#5527a1; font-size:12px; border-radius:9px; padding:5px 9px; font-weight:650; }
+.sp-bank-amounts { font-size:13px; color:var(--sp-muted); flex-wrap:wrap; }
+.sp-bank-amounts b { color:var(--ink); margin-left:3px; white-space:nowrap; }
+.sp-bank-amounts span:last-child b { color:#087760; }
+.sp-bank-term { margin-top:auto; }
+.sp-bank-term [role=progressbar] { overflow:hidden; border-radius:6px; height:6px; background:#e9e3f5; }
+.sp-bank-term [role=progressbar] span { display:block; background:var(--brand-purple); border-radius:inherit; height:100%; }
+.sp-bank-dates { font-size:12px; color:var(--sp-muted); margin-top:7px; }
+.sp-bank-dates strong { color:#5527a1; }
+.sp-no-deposit { color:var(--sp-muted); font-size:14px; }
+.student-balance-form {
+  grid-area:adjust; display:grid; grid-template-columns:minmax(140px,1fr) minmax(0,2fr);
+  align-items:end; gap:16px; margin-top:14px; background:#f7f5fc; border-radius:16px; padding:18px;
+}
+.sp-adjust-actions { display:flex; align-items:center; gap:9px; grid-column:1/-1; }
+.sp-adjust-actions output { margin-right:auto; font-size:14px; color:var(--sp-muted); font-weight:600; }
+.sp-adjust-actions .is-credit { color:#087760; }
+.sp-adjust-actions .is-debit { color:#ac2b45; }
+.sp-finance .student-ledger-history { padding-top:24px; gap:14px; }
+.sp-finance .student-ledger-filters { padding-bottom:14px; }
+.sp-finance .student-ledger-filter { border-radius:10px; min-height:38px; padding-inline:15px; }
+.sp-finance .student-ledger-list { border-radius:14px; border-color:var(--sp-line); }
+.sp-finance .student-ledger-entry {
+  grid-template-columns:34px minmax(0,1fr) auto; border-color:var(--sp-line); padding:14px 16px; gap:12px;
+}
+.sp-finance .student-ledger-sign { width:34px; height:34px; border-radius:50%; }
+.sp-finance .student-ledger-copy { gap:4px; overflow-wrap:anywhere; }
+.sp-finance .student-ledger-copy strong, .sp-finance .student-ledger-amount { font-size:14px; }
+.sp-finance .student-ledger-copy :is(time,span) { font-size:12px; }
+.sp-finance .student-ledger-amount { grid-column:auto; }
+@container (max-width: 800px) {
+  .sp-wallet-art { right:-66px; top:-67px; transform:rotate(15deg) scale(.74); }
+  .sp-wallet,.sp-finance .student-bank-history { padding:16px; gap:10px; }
+  .sp-wallet-foot { gap:10px; }
+  .sp-adjust { font-size:13px; padding-inline:10px; }
+}
+@container (max-width: 660px) {
+  .sp-account-grid { grid-template-columns:minmax(0,1fr); grid-template-areas:"wallet" "adjust" "bank"; margin-top:14px; }
+  .sp-finance .student-bank-history { margin-top:12px; }
+  .sp-wallet-foot { margin-top:5px; }
+  .sp-wallet-art { top:-64px; }
+  .sp-account-grid h4 { font-size:15px; }
+  .sp-finance .student-ledger-filters { display:grid; grid-template-columns:auto auto auto auto; gap:4px; }
+  .sp-finance .student-ledger-filter { font-size:12px; padding-inline:4px; }
+  .sp-finance .student-ledger-entry { padding:12px 10px; grid-template-columns:26px minmax(0,1fr) auto; gap:9px; }
+  .sp-finance .student-ledger-sign { width:26px; height:26px; }
+  .sp-finance .student-ledger-copy strong, .sp-finance .student-ledger-amount { font-size:13px; }
+  .student-balance-form { grid-template-columns:minmax(0,1fr); margin-top:10px; gap:12px; padding:14px; }
+  .sp-adjust-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sp-adjust-actions output { grid-column:1/-1; }
+  .sp-adjust-actions button:is(.secondary-action,.primary-action) { padding-inline:6px; font-size:14px; }
+}
+@container (max-width: 360px) {
+  .sp-bank-amounts { font-size:12px; }
+  .sp-bank-amounts b { display:block; margin:3px 0 0; font-size:14px; }
+  .sp-bank-head span { font-size:11px; }
+  .sp-money { font-size:26px; }
+  .sp-bank-dates { font-size:11px; }
+}
+@container (max-width: 300px) {
+  .sp-wallet,.sp-finance .student-bank-history { padding:12px; }
+  .sp-wallet-art { transform:rotate(15deg) scale(.6); }
+  .sp-adjust { width:100%; }
+  .sp-bank-head { flex-wrap:wrap; }
+  .sp-finance .student-ledger-filter { font-size:11px; padding-inline:2px; }
+  .sp-finance .student-ledger-entry { grid-template-columns:24px minmax(0,1fr); }
+  .sp-finance .student-ledger-amount { grid-column:2; }
+}
+@media (max-width:1220px) {
+  .student-profile-form { grid-template-columns:minmax(0,1fr); }
+  .sp-overview .sp-facts { grid-template-columns:minmax(0,1fr); gap:14px; }
+}
+@media (max-width:960px) {
+  .student-profile-tabs { gap:8px; justify-content:space-between; }
+  .student-profile-tabs button { font-size:13px; gap:6px; }
+  .student-profile-savebar { bottom:calc(68px + env(safe-area-inset-bottom,0px)); }
+  .sp-dates { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:740px) {
+  .sp-access-grid { grid-template-columns:minmax(0,1fr); gap:10px; }
+  .sp-access-person { padding:12px; gap:10px; }
+  .sp-overview { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .sp-overview .sp-block + .sp-block { border-top:1px solid var(--sp-line); }
+  .sp-overview .sp-facts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sp-block { padding-top:18px; gap:14px; }
+  .sp-block > h4 { font-size:16px; }
+  .sp-top { min-height:52px; }
+  .sp-top button { font-size:13px; gap:6px; }
+  .sp-identity { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px 12px; padding-bottom:16px; }
+  .sp-avatar { width:50px; height:50px; font-size:19px; border-radius:16px; }
+  .sp-name { display:contents; }
+  .sp-name h3 { align-self:center; font-size:19px; }
+  .sp-name .student-registry-status, .sp-balance { grid-area:2/1/3/-1; width:fit-content; }
+  .sp-name .student-registry-status { justify-self:start; }
+  .sp-balance { justify-self:end; min-height:40px; padding:6px 10px; font-size:15px; gap:6px; }
+  .sp-coin { width:22px; height:22px; font-size:12px; }
+  .student-profile-tabs { gap:4px; }
+  .student-profile-tabs button { flex-direction:column; gap:6px; padding:8px 0 10px; font-size:12px; min-width:40px; }
+  .student-profile-fact strong { font-size:14px; }
+  .student-profile-fact small { font-size:12px; }
+  .student-balance-form, .sp-ids .student-profile-fields { grid-template-columns:minmax(0,1fr); }
+  .student-profile-page :is(.student-profile-fields,.student-balance-form) :is(input,select) { font-size:16px; }
+  .student-profile-savebar button { flex:1; }
+  .sp-person { padding:10px; gap:7px; }
+}
+@media (max-width:500px) {
+  .student-profile-page { --sp-pad:12px; }
+  .student-profile-form .student-profile-fields { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .sp-ids summary { padding:10px; font-size:13px; }
+  .sp-ids .student-profile-fields { padding:4px 10px 12px; }
+  .student-profile-tabs button { font-size:clamp(10px,3vw,12px); min-width:34px; }
+  .student-profile-page .student-profile-savebar button { padding:10px; font-size:14px; }
+  .sp-facts { gap:14px; }
+}

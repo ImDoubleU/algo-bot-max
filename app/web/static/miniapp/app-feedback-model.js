@@ -128,22 +128,48 @@ function feedbackCadence(schedule) {
   return { kind: "interval", interval: 7 };
 }
 
-function feedbackNextDate(date, cadence) {
-  if (cadence.kind !== "weekdays") return feedbackShiftDate(date, cadence.interval || 7);
-  for (let days = 1; days <= 7; days++) {
-    const next = feedbackShiftDate(date, days);
-    if (cadence.weekdays.includes(new Date(`${next}T12:00:00Z`).getUTCDay())) return next;
+function feedbackInWinterBreak(date) {
+  return date >= "2027-01-01" && date <= "2027-01-08";
+}
+
+// Keep the group's cadence in both directions, including repeats and undoing skips.
+function feedbackStepDate(date, cadence, direction) {
+  if (cadence.kind !== "weekdays") {
+    do { date = feedbackShiftDate(date, direction * (cadence.interval || 7)); }
+    while (feedbackInWinterBreak(date));
+    return date;
   }
-  throw new Error("Выберите дни занятий");
+  if (!cadence.weekdays?.some((day) => Number.isInteger(day) && day >= 0 && day <= 6)) {
+    throw new Error("Выберите дни занятий");
+  }
+  do { date = feedbackShiftDate(date, direction); }
+  while (feedbackInWinterBreak(date) || !cadence.weekdays.includes(new Date(`${date}T12:00:00Z`).getUTCDay()));
+  return date;
+}
+
+function feedbackNextDate(date, cadence) {
+  return feedbackStepDate(date, cadence, 1);
 }
 
 function feedbackPreviousDate(date, cadence) {
-  if (cadence.kind !== "weekdays") return feedbackShiftDate(date, -(cadence.interval || 7));
-  for (let days = 1; days <= 7; days++) {
-    const previous = feedbackShiftDate(date, -days);
-    if (cadence.weekdays.includes(new Date(`${previous}T12:00:00Z`).getUTCDay())) return previous;
+  return feedbackStepDate(date, cadence, -1);
+}
+
+// Remove holiday slots once. Keep actual dates after the break (including manual
+// transfers), extend only the tail, and keep lessons on the same day together.
+function feedbackMoveWinterLessons(schedule) {
+  const dates = [...new Set(schedule.rows.filter((row) => !row.skipped).map((row) => row.date))];
+  if (!dates.some(feedbackInWinterBreak)) return schedule;
+  const cadence = feedbackCadence(schedule);
+  const slots = dates.filter((date) => !feedbackInWinterBreak(date));
+  let last = dates.at(-1);
+  while (slots.length < dates.length) {
+    last = feedbackNextDate(last, cadence);
+    slots.push(last);
   }
-  throw new Error("Выберите дни занятий");
+  const changes = new Map(dates.map((date, index) => [date, slots[index]]));
+  return { ...schedule, rows: schedule.rows.map((row) =>
+    row.skipped ? row : { ...row, date: changes.get(row.date) }) };
 }
 
 function feedbackRedistribute(schedule, before) {
@@ -193,9 +219,25 @@ function feedbackRebaseSchedule(schedule, date) {
   if (!feedbackValidDate(date)) throw new Error("Укажите дату первого занятия");
   const result = structuredClone(schedule);
   const first = result.rows.find((row) => !row.skipped);
-  const days = Math.round((new Date(`${date}T12:00:00Z`) - new Date(`${first.date}T12:00:00Z`)) / 86400000);
-  result.rows.forEach((row) => { row.date = feedbackShiftDate(row.date, days); });
-  if (result.cadence?.kind === "weekdays") result.cadence.weekdays = result.cadence.weekdays.map((day) => ((day + days) % 7 + 7) % 7);
+  const difference = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
+  const cadence = feedbackCadence(schedule);
+  let days = difference(date, first.date);
+  const shifted = cadence.kind === "weekdays"
+    ? { ...cadence, weekdays: cadence.weekdays.map((day) => ((day + days) % 7 + 7) % 7) }
+    : cadence;
+  if (result.cadence) result.cadence = shifted;
+  // Recalculate the holiday gap for the new anchor instead of moving it into another month.
+  let previous, moved;
+  for (const row of result.rows) {
+    if (row.skipped) { row.date = feedbackShiftDate(row.date, days); continue; }
+    if (previous && previous !== row.date) {
+      days = difference(feedbackNextDate(moved, shifted), feedbackNextDate(previous, cadence));
+    }
+    previous = row.date;
+    moved = feedbackShiftDate(previous, days);
+    if (feedbackInWinterBreak(moved)) moved = feedbackNextDate(moved, shifted);
+    row.date = moved;
+  }
   return result;
 }
 
@@ -249,15 +291,14 @@ function feedbackSeries(course, startDate, firstLesson, firstNumber, count, inte
   if (first + total - 1 > catalog[course].length || number + total - 1 > 999) {
     throw new Error("Количество занятий выходит за пределы курса или нумерации");
   }
+  const cadence = days ? { kind: "weekdays", weekdays: days } : { kind: "interval", interval: step };
   let cursor = startDate;
+  if (feedbackInWinterBreak(cursor) || (days && !days.includes(new Date(`${cursor}T12:00:00Z`).getUTCDay()))) {
+    cursor = feedbackNextDate(cursor, cadence);
+  }
   return Array.from({ length: total }, (_, index) => {
-    if (days) {
-      while (!days.includes(new Date(`${cursor}T12:00:00Z`).getUTCDay())) cursor = feedbackShiftDate(cursor, 1);
-    }
-    const value = days ? cursor : feedbackShiftDate(startDate, index * step);
-    if (!feedbackValidDate(value)) throw new Error("Последняя дата выходит за допустимый диапазон");
-    if (days && index < total - 1) cursor = feedbackShiftDate(cursor, 1);
-    return feedbackNewRow(value, first + index, number + index);
+    if (index) cursor = feedbackNextDate(cursor, cadence);
+    return feedbackNewRow(cursor, first + index, number + index);
   });
 }
 
@@ -281,6 +322,7 @@ function feedbackValidateSchedule(schedule, catalog) {
     if (!row.skipped) numbers.add(number);
     if (!feedbackValidDate(row.date)) throw new Error(`Проверьте дату занятия №${number}`);
     if (!row.skipped) {
+      if (feedbackInWinterBreak(row.date)) throw new Error("С 1 по 8 января 2027 года каникулы. Выберите другую дату занятия.");
       if (lastDate && row.date < lastDate) throw new Error("Дата следующего занятия не может быть раньше предыдущего");
       if (lastNumber !== null && number !== lastNumber + 1) throw new Error("Номера включённых занятий должны идти подряд");
       lastDate = row.date; lastNumber = number;
@@ -321,6 +363,7 @@ function feedbackRestore(raw, catalog, groups) {
       }
       feedbackRenumber(schedule.rows, schedule.rows.find((row) => !row.skipped)?.number || 1);
       feedbackMarkRepeats(schedule);
+      schedule = feedbackMoveWinterLessons(schedule);
       feedbackValidateSchedule(schedule, catalog);
       restored.schedules[group] = schedule;
     } catch { restored.recovered += 1; }

@@ -67,6 +67,7 @@ from app.models.student import (
     StudentHistoryEvent,
     Wallet,
 )
+from app.models.teaching import Course
 from app.models.tenant import AstrocoinAccrualRule, Tenant, Venue
 from app.schemas.miniapp import (
     MiniAppAccessLinkRead,
@@ -135,9 +136,9 @@ from app.schemas.miniapp import (
     MiniAppStudentAccessPolicyUpdate,
     MiniAppStudentBalanceUpdate,
     MiniAppStudentBirthDateUpdate,
-    MiniAppStudentCreate,
     MiniAppStudentBulkResult,
     MiniAppStudentBulkUpdate,
+    MiniAppStudentCreate,
     MiniAppStudentHistoryEventRead,
     MiniAppStudentInvitationRead,
     MiniAppStudentRead,
@@ -158,7 +159,9 @@ from app.services.access import (
     PARENT_REQUIRED_MESSAGE,
     AccessServiceError,
     ensure_single_account_binding,
+    get_active_parent_access_link,
     get_effective_customer_access_link,
+    normalize_contact_id,
     normalize_student_code,
     revoke_dependent_student_links,
 )
@@ -173,6 +176,7 @@ from app.services.birthday_rewards import (
     BIRTHDAY_GIFT_REASON,
     BIRTHDAY_GIFT_SYSTEM_KEY,
 )
+from app.services.course_import import CourseImportError, catalog_course_names
 from app.services.crm_import import (
     CrmCellError,
     CrmImportError,
@@ -196,6 +200,7 @@ from app.services.crm_sync import (
     split_contact_ids,
     upsert_crm_student_rows,
 )
+from app.services.deep_links import DeepLinkError, make_shop_payload
 from app.services.google_sheets import GoogleSheetsClient, GoogleSheetsError
 from app.services.max_notifications import (
     new_order_staff_facts,
@@ -207,8 +212,16 @@ from app.services.max_notifications import (
     schedule_staff_notification,
     schedule_staff_order_notification,
 )
+from app.services.miniapp_requests import (
+    MiniAppStoreError,
+    accrual_request_prefix,
+    existing_accrual_request,
+    existing_order_request,
+    order_quantities_and_recipients,
+)
 from app.services.order_numbers import next_city_order_number
 from app.services.order_sheets import order_item_mapping, upsert_order_sheet_row
+from app.services.order_teacher_sync import sync_orders_for_student_teacher
 from app.services.product_import import (
     ProductImportError,
     generate_product_sku,
@@ -219,13 +232,6 @@ from app.services.product_import import (
     parse_product_rows,
 )
 from app.services.product_media import remove_product_image, remove_product_image_url
-from app.services.miniapp_requests import (
-    MiniAppStoreError,
-    accrual_request_prefix,
-    existing_accrual_request,
-    existing_order_request,
-    order_quantities_and_recipients,
-)
 from app.services.product_recipient import validate_recipient
 from app.services.staff import (
     active_staff_roles_for_tenant,
@@ -695,7 +701,7 @@ def _teacher_owns_student(account: MaxAccount, student: Student) -> bool:
 def _teacher_owns_order(account: MaxAccount, order: Order, student: Student) -> bool:
     return staff_names_match(
         teacher_staff_name(account),
-        order.teacher_name or student.teacher_name,
+        student.teacher_name or order.teacher_name,
     )
 
 
@@ -812,7 +818,7 @@ async def _teacher_order_scope(
     for order_id, student_id, order_teacher_name, current_teacher_name in rows:
         if not staff_names_match(
             matching_name,
-            order_teacher_name or current_teacher_name,
+            current_teacher_name or order_teacher_name,
         ):
             continue
         order_ids.add(UUID(str(order_id)))
@@ -1139,7 +1145,7 @@ def _order_to_read(
         group_name=student.group_name,
         status=order.status,
         total_astrocoins=order.total_astrocoins,
-        teacher_name=order.teacher_name,
+        teacher_name=student.teacher_name or order.teacher_name,
         venue_name=order.venue_name,
         cancellation_reason=order.cancellation_reason,
         created_at=order.created_at,
@@ -2075,10 +2081,44 @@ async def list_miniapp_student_registry(
                 history=history[-300:],
             )
         )
-    return MiniAppStudentRegistryRead(
-        tenant_slug=tenant.slug,
-        students=registry_students,
+    registry = MiniAppStudentRegistryRead(tenant_slug=tenant.slug, students=registry_students)
+    if not staff_roles.intersection(STORE_ADMIN_ROLES):
+        return registry
+
+    # Include unused courses and venues as well as values imported with students.
+    try:
+        course_names = set(catalog_course_names(get_settings().courses_json_path))
+    except CourseImportError as exc:
+        logger.warning("Course list unavailable: %s", exc)
+        course_names = set()
+    courses = await db.execute(
+        select(Course.name, Course.is_active).where(Course.tenant_id == tenant.id)
     )
+    for name, active in courses:
+        if active:
+            course_names.add(name)
+        else:
+            course_names.discard(name)
+    course_names.update(s.course_name for s in students if s.course_name)
+    registry.course_names = sorted(course_names, key=str.casefold)
+
+    venues = select(Venue.id, Venue.name).where(Venue.tenant_id == tenant.id)
+    if not staff_roles.intersection({StaffRole.ADMIN, StaffRole.SUPERADMIN}):
+        scope = await staff_venue_scope_ids(
+            db, tenant_id=tenant.id, account_id=account.id, role=StaffRole.PARTNER_DIRECTOR
+        )
+        if scope is not None:
+            registry.venue_scope_restricted = True
+            venues = venues.where(Venue.id.in_(scope))
+    venues_by_id = dict((await db.execute(venues)).all())
+    venue_names = set(venues_by_id.values())
+    for student, row in zip(students, registry.students, strict=True):
+        if student.venue_id in venues_by_id:
+            row.venue_name = venues_by_id[student.venue_id]
+        elif not registry.venue_scope_restricted and row.venue_name:
+            venue_names.add(row.venue_name)
+    registry.venue_names = sorted(venue_names, key=str.casefold)
+    return registry
 
 
 async def list_miniapp_student_ledger(
@@ -2172,6 +2212,27 @@ async def list_miniapp_student_ledger(
 def _clean_student_field(value: str | None) -> str | None:
     cleaned = (value or "").strip()
     return cleaned or None
+
+
+async def _student_edit_venue(
+    db: AsyncSession, tenant: Tenant, name: str | None, scope: set[UUID] | None
+) -> Venue | None:
+    # Renaming a venue changes its display name, but keeps its original slug.
+    if name:
+        venue = await db.scalar(
+            select(Venue)
+            .where(
+                Venue.tenant_id == tenant.id,
+                or_(Venue.name == name, Venue.slug == slugify(name)),
+            )
+            .order_by((Venue.name == name).desc())
+            .limit(1)
+        )
+        if venue is not None and (scope is None or venue.id in scope):
+            return venue
+    if scope is not None:
+        raise MiniAppStoreError("Выберите площадку, которой управляет директор", status_code=403)
+    return (await get_or_create_venue(db, tenant=tenant, name=name))[0]
 
 
 async def _admin_student_context(
@@ -2283,18 +2344,13 @@ async def create_miniapp_student(
                 )
 
     venue_name = _clean_student_field(payload.venue_name)
-    venue, _ = await get_or_create_venue(db, tenant=tenant, name=venue_name)
     venue_scope_ids = await staff_venue_scope_ids(
         db,
         tenant_id=tenant.id,
         account_id=account.id,
         role=admin_role,
     )
-    if venue_scope_ids is not None and (venue is None or venue.id not in venue_scope_ids):
-        raise MiniAppStoreError(
-            "Выберите площадку, которой управляет директор",
-            status_code=403,
-        )
+    venue = await _student_edit_venue(db, tenant, venue_name, venue_scope_ids)
 
     now = datetime.now(UTC)
     student = Student(
@@ -2442,6 +2498,65 @@ async def create_miniapp_student(
     )
 
 
+async def _edit_unbound_parent_contacts(
+    db: AsyncSession, tenant: Tenant, student: Student, payload: MiniAppStudentUpdate
+) -> tuple[list[str], list[str]]:
+    # _admin_student_context holds the same student lock used by parent sign-in.
+    if await get_active_parent_access_link(db, tenant_id=tenant.id, student_id=student.id):
+        raise MiniAppStoreError(
+            "Родитель уже подключён к MAX. Обновите карточку ученика.", status_code=409
+        )
+    rows = (await db.execute(
+        select(ContactStudentLink, Contact)
+        .join(Contact, Contact.id == ContactStudentLink.contact_id)
+        .where(
+            ContactStudentLink.tenant_id == tenant.id,
+            ContactStudentLink.student_id == student.id,
+            Contact.tenant_id == tenant.id,
+        )
+        .order_by(Contact.display_name, Contact.external_contact_id)
+        .with_for_update(of=ContactStudentLink)
+    )).all()
+    existing = {contact.external_contact_id: (link, contact) for link, contact in rows}
+    replacements: dict[str | None, str] = {}
+    for edit in payload.parent_contact_changes:
+        old = edit.previous_id
+        new = normalize_contact_id(edit.contact_id)
+        if old in replacements or (old is None and existing) or (old and old not in existing):
+            raise MiniAppStoreError(
+                "Контакты изменились. Обновите карточку ученика.", status_code=409
+            )
+        if not new or re.search(r"[,;/~\r\n]", edit.contact_id):
+            raise MiniAppStoreError("Проверьте ID родителя в CRM", status_code=422)
+        try:
+            make_shop_payload(new, tenant_slug=tenant.slug)
+        except DeepLinkError as exc:
+            raise MiniAppStoreError(
+                "Не удалось создать приглашение. Проверьте ID родителя.", status_code=422
+            ) from exc
+        if new in replacements.values() or (new != old and new in existing):
+            raise MiniAppStoreError("Этот ID уже указан у ученика", status_code=409)
+        replacements[old] = new
+
+    for old, new in replacements.items():
+        if old == new:
+            continue
+        # A contact and its name may be shared by siblings. Only move this pupil's link.
+        contact, created = await get_or_create_contact(
+            db, tenant=tenant, contact_id=new, display_name=None
+        )
+        if old is None:
+            await ensure_contact_student_link(db, tenant=tenant, contact=contact, student=student)
+        else:
+            link, original = existing[old]
+            if created:
+                contact.display_name = original.display_name
+            link.contact_id = contact.id
+    before = list(existing)
+    after = [replacements.get(key, key) for key in before] or [replacements[None]]
+    return before, after
+
+
 async def update_miniapp_student(
     db: AsyncSession,
     *,
@@ -2466,14 +2581,21 @@ async def update_miniapp_student(
     lms_student_id = _clean_student_field(payload.lms_student_id)
     if lms_student_id:
         lms_student_id = normalize_student_code(lms_student_id)
-    crm_deal_id = _clean_student_field(payload.crm_deal_id)
-    crm_uuid = _clean_student_field(payload.crm_uuid)
+    # The card does not edit CRM matching keys. Explicit API updates still work.
+    crm_deal_id = (
+        _clean_student_field(payload.crm_deal_id)
+        if "crm_deal_id" in payload.model_fields_set else student.crm_deal_id
+    )
+    crm_uuid = (
+        _clean_student_field(payload.crm_uuid)
+        if "crm_uuid" in payload.model_fields_set else student.crm_uuid
+    )
     for field, value, label in (
         (Student.lms_student_id, lms_student_id, "ID ученика"),
         (Student.crm_deal_id, crm_deal_id, "ID сделки CRM"),
         (Student.crm_uuid, crm_uuid, "UUID CRM"),
     ):
-        if value is None:
+        if value is None or value == getattr(student, field.key):
             continue
         duplicate = await db.scalar(
             select(Student.id).where(
@@ -2489,18 +2611,13 @@ async def update_miniapp_student(
             )
 
     venue_name = _clean_student_field(payload.venue_name)
-    venue, _ = await get_or_create_venue(db, tenant=tenant, name=venue_name)
     venue_scope_ids = await staff_venue_scope_ids(
         db,
         tenant_id=tenant.id,
         account_id=account.id,
         role=admin_role,
     )
-    if venue_scope_ids is not None and (venue is None or venue.id not in venue_scope_ids):
-        raise MiniAppStoreError(
-            "Выберите площадку, которой управляет директор",
-            status_code=403,
-        )
+    venue = await _student_edit_venue(db, tenant, venue_name, venue_scope_ids)
 
     previous_status = student.status
     previous_group = student.group_name
@@ -2530,6 +2647,10 @@ async def update_miniapp_student(
         "teacher_name": _clean_student_field(payload.teacher_name),
         "status": payload.status.value,
     }
+    if payload.parent_contact_changes:
+        before["parent_contact_ids"], after["parent_contact_ids"] = (
+            await _edit_unbound_parent_contacts(db, tenant, student, payload)
+        )
     changed_fields = [field for field, value in after.items() if before[field] != value]
     if not changed_fields:
         await db.commit()
@@ -2550,6 +2671,7 @@ async def update_miniapp_student(
     student.venue_id = venue.id if venue else None
     student.venue_name = after["venue_name"]
     student.teacher_name = after["teacher_name"]
+    await sync_orders_for_student_teacher(db, student=student)
     student.status = payload.status
 
     now = datetime.now(UTC)
@@ -2672,20 +2794,14 @@ async def update_miniapp_students_bulk(
     venue_scope_ids = await staff_venue_scope_ids(
         db, tenant_id=tenant.id, account_id=account.id, role=admin_role,
     )
-    if venue_scope_ids is not None and any(student.venue_id not in venue_scope_ids for student in students):
+    if venue_scope_ids is not None and any(
+        student.venue_id not in venue_scope_ids for student in students
+    ):
         raise MiniAppStoreError("В списке есть ученики другой площадки", status_code=403)
 
     venue = None
     if "venue_name" in requested:
-        venue_name = requested["venue_name"]
-        if venue_name:
-            venue = await db.scalar(select(Venue).where(
-                Venue.tenant_id == tenant.id, Venue.slug == slugify(venue_name),
-            ))
-        if venue_scope_ids is not None and (venue is None or venue.id not in venue_scope_ids):
-            raise MiniAppStoreError("Выберите площадку, которой управляет директор", status_code=403)
-        if venue is None and venue_name:
-            venue, _ = await get_or_create_venue(db, tenant=tenant, name=venue_name)
+        venue = await _student_edit_venue(db, tenant, requested["venue_name"], venue_scope_ids)
         requested["venue_name"] = venue.name if venue else None
 
     batch_id = uuid4()
@@ -3532,7 +3648,9 @@ async def acknowledge_staff_intro(
     if tenant is None or account is None or tenant.status != TenantStatus.ACTIVE:
         raise MiniAppStoreError("Кабинет сотрудника недоступен", status_code=403)
     roles = await active_staff_roles_for_tenant(db, tenant_id=tenant.id, account_id=account.id)
-    current_role = next((candidate for candidate in STAFF_ROLE_PRIORITY if candidate in roles), None)
+    current_role = next(
+        (candidate for candidate in STAFF_ROLE_PRIORITY if candidate in roles), None
+    )
     if current_role != role or role not in STAFF_INTRO_LEVELS:
         raise MiniAppStoreError("Права изменились. Обновите кабинет", status_code=403)
     level = STAFF_INTRO_LEVELS[role]
@@ -3994,7 +4112,7 @@ async def get_miniapp_student_invitation(
 
     account = await db.scalar(select(MaxAccount).where(MaxAccount.max_user_id == max_user_id))
     if account is None:
-        raise MiniAppStoreError("Сначала привяжите профиль в боте", status_code=403)
+        raise MiniAppStoreError(NOT_LINKED_MESSAGE, status_code=403)
 
     student = await db.scalar(
         select(Student).where(
@@ -4189,7 +4307,7 @@ async def list_miniapp_teacher_invitations(
         raise MiniAppStoreError("Школа не найдена", status_code=404)
     account = await db.scalar(select(MaxAccount).where(MaxAccount.max_user_id == max_user_id))
     if account is None:
-        raise MiniAppStoreError("Сначала привяжите профиль в боте", status_code=403)
+        raise MiniAppStoreError(NOT_LINKED_MESSAGE, status_code=403)
     qr_roles = await active_staff_roles_for_tenant(
         db,
         tenant_id=tenant.id,
@@ -4297,7 +4415,7 @@ async def _student_cart_context(
 
     account = await db.scalar(select(MaxAccount).where(MaxAccount.max_user_id == max_user_id))
     if account is None:
-        raise MiniAppStoreError("Сначала привяжите профиль в боте", status_code=403)
+        raise MiniAppStoreError(NOT_LINKED_MESSAGE, status_code=403)
 
     student_query = select(Student).where(
         Student.tenant_id == tenant.id,
@@ -4746,10 +4864,7 @@ async def create_miniapp_order(
         select(MaxAccount).where(MaxAccount.max_user_id == payload.max_user_id)
     )
     if account is None:
-        raise MiniAppStoreError(
-            "Сначала свяжите MAX-аккаунт с Contact ID в боте",
-            status_code=403,
-        )
+        raise MiniAppStoreError(NOT_LINKED_MESSAGE, status_code=403)
 
     student = await db.scalar(
         select(Student)
@@ -6222,7 +6337,7 @@ async def transfer_miniapp_order_to_teacher(
         event_key="orders.transferred",
         title="Учитель получил заказ",
         actor_name=account.display_name,
-        extra_facts=[("Преподаватель", order.teacher_name or "Не указан")],
+        extra_facts=[("Преподаватель", student.teacher_name or order.teacher_name or "Не указан")],
         exclude_user_id=teacher.max_user_id if teacher else None,
     )
     await db.commit()
@@ -6861,6 +6976,10 @@ async def update_miniapp_access_link_status(
                 db, account_id=link.account_id, tenant_id=link.tenant_id,
                 student_id=link.student_id, role=link.role,
             )
+            if link.role == StudentAccessRole.PARENT:
+                await db.scalar(
+                    select(Student.id).where(Student.id == link.student_id).with_for_update()
+                )
         except AccessServiceError as exc:
             raise MiniAppStoreError(str(exc), status_code=409) from exc
     if payload.status == StudentAccessStatus.ACTIVE and link.role == StudentAccessRole.STUDENT:

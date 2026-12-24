@@ -196,7 +196,65 @@ SCREENS = {
 }
 
 DIGITAL_ORDER = "orders[0].items[0].fulfillmentType='digital_manual';orders[0].rawStatus='created';"
-FEEDBACK = """feedbackState.contextKey=feedbackContextStorageKey();feedbackState.catalog={'Python Start':[{title:'Знакомство с Python',educational_results:'Создали первую программу и изучили команды'},{title:'Условия',educational_results:'Научились использовать условия'}]};feedbackState.loading=false;feedbackState.restored=true;feedbackState.course='Python Start';feedbackState.group=students[0].group;feedbackState.schedules[students[0].group]={course:'Python Start',mode:'group',rows:feedbackSeries('Python Start','2026-10-18',1,1,2,7,feedbackState.catalog)};feedbackSelectGroup(students[0].group);"""
+FEEDBACK = """
+const course = 'Питон Старт 1-й год';
+const group = studentGroupName(students[0]);
+students.push(
+  {...students[0], id:'demo-feedback-2', name:'Громов Артём'},
+  {...students[0], id:'demo-feedback-3', name:'Егорова Варя'}
+);
+const lessons = [
+  {title:'Первые команды', educational_results:'Сегодня ребята написали свою первую программу на Python.'},
+  {title:'Условия', educational_results:'Сегодня ребята создали викторину на Python. Научили программу проверять ответы и начислять очки.'},
+  {title:'Циклы', educational_results:'Сегодня ребята научили программу повторять команды в цикле.'}
+];
+Object.assign(feedbackState, {
+  contextKey:feedbackContextStorageKey(), loading:false, restored:true, catalog:{[course]:lessons}
+});
+const schedule = {
+  course, mode:'group', cadence:{kind:'interval',interval:7},
+  rows:feedbackSeries(course,'2026-10-18',1,1,lessons.length,7,feedbackState.catalog)
+};
+feedbackState.schedules[group] = schedule;
+feedbackSelectGroup(group, schedule.rows[1].id);
+"""
+FEEDBACK_MANUAL = """
+Object.assign(feedbackState, {tab:'manual',group:'',rowId:'',text:'',generated:null});
+"""
+FEEDBACK_ABSENT = "feedbackState.absent = [students[0].name];"
+FEEDBACK_SCHEDULE_EDIT = """
+const edited = feedbackAppendLesson(feedbackInsertRepeat(schedule, feedbackState.rowId));
+edited.rows.at(-1).topic = 'Защита проектов';
+const revised = feedbackToggleLesson(edited, schedule.rows[2].id, true);
+"""
+FEEDBACK_CUSTOM = """
+const online = 'Онлайн Python, пн 18:00';
+const members = ['Иван Петров', 'Алиса Васильева'];
+const firstDate = '2026-10-19';
+"""
+FEEDBACK_STALE = """
+feedbackState.date = '2026-10-24';
+feedbackGenerate();
+feedbackState.date = schedule.rows[1].date;
+feedbackState.stale = true;
+"""
+
+
+def feedback_screen(setup="", *, after="", dialog=""):
+    # Only the requested dialog belongs in the capture. The general capture
+    # sanitizer would replace the entire message if it still contained a URL.
+    js = FEEDBACK + setup + "await renderFeedback();" + after + r"""
+    const output = qs('#feedbackText');
+    if (output) output.value = output.value.replace(/https?:\/\/max\.ru\/\S+/g, '[ссылка на бота]');
+    """ + f"""
+    for (const modal of qsa('#feedbackWorkspace dialog')) {{
+      if (modal.id === '{dialog}') modal.showModal();
+      else modal.hidden = true;
+    }}
+    """
+    return Screen("teacher", "feedback", js, reconstructed=True)
+
+
 TICKETS = """supportState.owner=true;supportState.loaded=true;supportState.total=35;supportState.items=[{id:123,first_name:'Иван',last_name:'Петров',role:'parent',message:'Учебный пример: не видна нижняя кнопка в окне',status:'new',private_note:'',created_at:'2026-10-24T09:30:00Z',replies:[],photo_ids:[],unread_count:0}];supportState.openTickets.add(123);qs('#supportInbox').hidden=false;qs('#helpFaqPanel').hidden=true;document.querySelectorAll('[data-support-tab]').forEach(e=>e.hidden=false);supportRenderInbox({new:1});"""
 SCREENS.update(
     {
@@ -247,20 +305,62 @@ SCREENS.update(
             reconstructed=True,
         ),
         "tickets": Screen("superadmin", "help", TICKETS, reconstructed=True),
-        "feedback": Screen(
-            "teacher", "feedback", FEEDBACK + "renderFeedback();", reconstructed=True
+        "feedback": feedback_screen(),
+        "feedbackassign": feedback_screen(
+            "feedbackState.schedules[group]={course:'',mode:'group',rows:[]}; feedbackSelectGroup(group);",
+            after="""
+            const fields = qs('#feedbackAssignCourseForm').elements;
+            fields.course.value = course;
+            fields.firstDate.value = schedule.rows[0].date;
+            """,
         ),
-        "feedbackmanual": Screen(
-            "teacher",
-            "feedback",
-            FEEDBACK + "feedbackState.tab='manual';feedbackState.group='';renderFeedback();",
-            reconstructed=True,
+        "feedbackattendance": feedback_screen(FEEDBACK_ABSENT + "feedbackGenerate();"),
+        "feedbackabsent": feedback_screen(
+            FEEDBACK_ABSENT + "feedbackState.extraAbsent='Маша, Лёша'; feedbackGenerate();"
         ),
-        "schedule": Screen(
-            "teacher",
-            "feedback",
-            FEEDBACK + "renderFeedback();qs('.feedback-schedule-settings').open=true;",
-            reconstructed=True,
+        "feedbackmanual": feedback_screen(FEEDBACK_MANUAL),
+        "feedbackcontent": feedback_screen(
+            FEEDBACK_MANUAL + "feedbackState.stage='content'; feedbackState.extraAbsent='Иван, Маша';"
+        ),
+        "feedbackresult": feedback_screen(
+            FEEDBACK_MANUAL + "feedbackState.stage='result'; feedbackState.extraAbsent='Иван, Маша'; feedbackGenerate();"
+        ),
+        "schedule": feedback_screen("feedbackState.managing=true;"),
+        "schedulerepeat": feedback_screen("feedbackState.managing=true;", dialog="feedbackRepeatDialog"),
+        "scheduleedit": feedback_screen(
+            FEEDBACK_SCHEDULE_EDIT
+            + "Object.assign(feedbackState,{managing:true,editor:revised,editorDirty:true});"
+        ),
+        "feedbacksettings": feedback_screen(after="qs('.feedback-message-settings').open=true;"),
+        "feedbackcalendar": feedback_screen(
+            FEEDBACK_SCHEDULE_EDIT
+            + "feedbackState.schedules[group]=revised; feedbackSelectGroup(group, feedbackState.rowId);",
+            dialog="feedbackCalendar",
+        ),
+        "feedbackgroup": feedback_screen(
+            FEEDBACK_CUSTOM + "feedbackState.managing=true;",
+            after=r"""
+            const fields = qs('#feedbackGroupForm').elements;
+            fields.namedItem('name').value = online;
+            fields.course.value = course;
+            fields.mode.value = 'online';
+            fields.firstDate.value = firstDate;
+            fields.members.value = members.join('\n');
+            """,
+            dialog="feedbackGroupDialog",
+        ),
+        "feedbackown": feedback_screen(
+            FEEDBACK_CUSTOM + """
+            feedbackState.schedules[online] = {
+              course, custom_group:true, mode:'online', members, cadence:{kind:'interval',interval:7},
+              rows:feedbackSeries(course,firstDate,1,1,lessons.length,7,feedbackState.catalog)
+            };
+            feedbackSelectGroup(online);
+            """
+        ),
+        "feedbackstale": feedback_screen(FEEDBACK_STALE),
+        "feedbackstalesettings": feedback_screen(
+            FEEDBACK_STALE, after="qs('.feedback-message-settings').open=true;"
         ),
         "loading": Screen(
             "parent",
@@ -306,19 +406,6 @@ SCREENS["warehousedelete"] = admin(
     "void requestConfirmation({title:'Удалить склад?',message:'Проверьте отсутствие остатков и истории. Удаление нельзя отменить.',confirmLabel:'Удалить',destructive:true});",
     reconstructed=True,
 )
-SCREENS["feedbackassign"] = Screen(
-    "teacher",
-    "feedback",
-    FEEDBACK
-    + "feedbackState.schedules[students[0].group]={course:'',rows:[]};await renderFeedback();",
-    reconstructed=True,
-)
-SCREENS["schedulerepeat"] = Screen(
-    "teacher",
-    "feedback",
-    SCREENS["schedule"].js + "qs('#feedbackRepeatDialog').showModal();",
-    reconstructed=True,
-)
 SCREENS["audit"] = admin(
     "history",
     "const feed=auditFeed('actions');feed.rows=[normalizeAdminHistoryEntry({id:'demo-action',title:'Астрокоины начислены',category:'Астрокоины',status:'success',actor_name:'Учебный преподаватель',actor_max_user_id:100000001,created_at:'2026-10-24T09:30:00Z',payload:{amount:30,reason:'Проект',students:[{id:'demo-alisa',name:'Васильева Алиса',group:'Союзный 45',teacher:'Учебный преподаватель'}]}})];feed.total=101;feed.more=true;",
@@ -347,12 +434,6 @@ for source, target in [
     )
 SCREENS["supportcta"] = Screen(
     "parent", "help", "document.querySelector('.help-faq-item').open=true;"
-)
-SCREENS["feedbackgroup"] = Screen(
-    "teacher",
-    "feedback",
-    FEEDBACK + "await renderFeedback();qs('#feedbackGroupDialog').showModal();",
-    reconstructed=True,
 )
 SCREENS["ticketqueued"] = Screen(
     "superadmin",

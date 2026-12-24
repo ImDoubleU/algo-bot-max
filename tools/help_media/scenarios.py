@@ -125,9 +125,9 @@ MAX пишет «Техническая заминка». Что провери�
 Выбор группы или преподавателя в карточке меняет всех учеников? | profile@[data-profile-tab="data"];profiledata@[name="group_name_choice"];profiledata@Сохранить данные | Сохраняются только данные открытого ученика; исходную таблицу исправляют отдельно.
 Какой формат нужен для ID при работе с Google Таблицами? | spreadsheet@#ids;spreadsheet@#format;spreadsheet@#ids;crm@.file-picker | Исходные ID заново вставлены как текст и проверены перед импортом XLSX.
 Что означают цифры и флажки в экспорте подключений? | sheet@#pupils;sheet@#summary;export@Скачать Excel | Отчёт является снимком; изменение флажков в Excel не изменяет доступ в приложении.
-Как подготовить обратную связь по своей группе? | feedback@#group;feedback@#course;feedback@#lesson;feedback@#absent;feedback@#prepare;feedback@#copy | Подготовленный текст проверен и скопирован; преподаватель сам отправляет его в родительский чат.
+Как подготовить обратную связь по своей группе? | feedback@#group;feedback@#course;feedback@#lesson;feedback@#absent;feedback@#extraAbsent;feedback@#clearAbsent;feedback@#prepare;feedback@#copy | Преподаватель проверяет текст и отмеченных учеников, копирует сообщение и отправляет его в родительский чат.
 Как создать обратную связь вручную? | feedbackmanual@#manual;feedbackmanual@#course;feedbackmanual@#absent;feedbackmanual@#coins;feedbackmanual@#prepare;feedbackmanual@#copy | Флажок AC меняет только текст, а не начисляет валюту; отправка сообщения выполняется самостоятельно.
-Как изменить расписание, добавить повтор или пропуск занятия? | schedule@#schedule;schedule@#date;schedule@#repeat;schedule@#add;schedule@#disabled;schedule@#save | После сохранения проверьте даты и активные занятия; выключенные строки не участвуют в календаре.
+Как изменить расписание, добавить повтор или пропуск занятия? | schedule@#schedule;schedule@#date;schedule@#repeat;schedule@#add;schedule@#disabled;schedule@#save;feedback@#settings;feedbacksettings@[data-feedback-calendar] | После сохранения проверьте даты и активные занятия в календаре.
 Как дополнить обращение после ответа поддержки? | ticketreply@#ticket;ticketreply@#reply;ticketreply@#number;ticketreply@#send | Подтверждение добавления содержит тот же номер обращения, а не номер новой заявки.
 Почему не получается скачать Excel подключений? | export@[data-connection-export-select];export@Скачать Excel;contacts@[data-open-connection-export];downloads@#file | При ненулевом числе учеников скачайте файл и проверьте загрузки браузера или MAX.
 Электронный заказ ждёт код, хотя AC уже списались. Это ошибка? | codewaiting@#status;codewaiting@#mode;support@[name="message"] | Для товара под заказ ожидание нормально; для мгновенной выдачи отсутствие кода требует поддержки, а не повторной покупки.
@@ -193,7 +193,7 @@ APPEND = {
     "Почему не сохраняется карточка ученика?": "profiledata@Сохранить данные",
     "Почему ссылка на фотографию товара не загружается?": "product@#productSaveButton",
     "Что делать с ошибкой «Аккаунт MAX уже подключён как родитель / ученик»?": "child@#openWalletButton",
-    "Как подготовить обратную связь по своей группе?": "privatechat@#compose",
+    "Как подготовить обратную связь по своей группе?": "feedbackabsent@[data-feedback-next]",
     "Как изменить расписание, добавить повтор или пропуск занятия?": "schedule@#feedbackActiveLesson",
     "Как создать и отправить новость?": "newscheck@#broadcastAudiencePreview",
 }
@@ -240,7 +240,7 @@ REVISIONS = """
 Почему не выполняется операция по вкладу? | child@.profile-summary;bank@[name="amount"];bank@#refreshDataButton;support@[name="message"] | Операции доступны активному ученику; при неясном статусе передайте вопрос школе.
 Кнопка «Начать» не появилась. Что делать? | mail@#invite;connected@#message;connected@#open;settings@#network | Если бот уже запускался, «Начать» может не требоваться; ориентируйтесь на новый ответ о подключении.
 Можно ли добавить свою онлайн-группу или индивидуальные занятия? | feedback@[data-feedback-add-group];feedbackgroup@[name="name"];feedbackgroup@[type="submit"];feedback@[data-feedback-group] | Созданная группа проверена по формату, ученикам и расписанию перед подготовкой сообщения.
-Что делать, если после изменения настроек сообщение устарело? | feedback@#feedbackText;feedback@#feedbackLesson;feedback@.feedback-generate;feedback@[data-feedback-copy] | После повторной подготовки проверьте новый текст и отправьте его самостоятельно в правильный чат.
+Что делать, если после изменения настроек сообщение устарело? | feedbackstale@.feedback-stale-note;feedbackstale@.feedback-message-settings > summary;feedback@#feedbackLesson;feedback@.feedback-generate;feedback@#feedbackText;feedback@[data-feedback-copy] | После обновления проверьте текст и отправьте его самостоятельно в нужный чат.
 Можно ли продолжить решённое обращение? | ticketreply@#reply;ticketreply@#number;ticketreply@#send;ticketreply@#ticket | Дополнение привязано к прежнему номеру обращения; проверьте подтверждение бота.
 Почему бот спрашивает, к какому обращению относится сообщение? | ticketreply@#ticket;ticketchoice@#number;ticketreply@#number | Выберите правильный номер и не отправляйте уже отложенное сообщение повторно.
 Почему сотруднику не удаётся обработать заказ? | orders@#orderViewSwitcher;orders@#refreshDataButton;assign@[data-order-item-warehouse];orders@[data-open-order] | Сверьте роль, номер, склад и фактическое действие; при неясном результате остановитесь до проверки.
@@ -317,26 +317,33 @@ FIXED_TARGETS = {
     "tickets@#status": "tickets@[data-support-filter]",
     "tickets@#ticket": "tickets@.support-ticket-number",
     "tickets@#next": "tickets@#supportNext",
-    "feedback@#group": "feedback@[data-feedback-group]",
-    "feedback@#course": 'feedbackassign@[name="course"]',
-    "feedback@#lesson": "feedback@[data-feedback-row]",
-    "feedback@#feedbackActiveLesson": "feedback@[data-feedback-row]",
-    "feedback@#absent": 'feedback@[name="extraAbsent"]',
-    "feedback@#prepare": "feedback@.feedback-generate",
-    "feedback@#copy": "feedback@[data-feedback-copy]",
-    "feedbackmanual@#manual": "feedbackmanual@#feedbackTab-manual",
+    "feedback@#group": "feedback@.feedback-toolbar > .feedback-picker",
+    "feedback@#course": 'feedbackassign@#feedbackAssignCourseForm [name="course"]',
+    "feedback@#lesson": "feedback@.feedback-lesson-nav .feedback-picker",
+    "feedback@#feedbackActiveLesson": "feedback@.feedback-lesson-nav .feedback-picker",
+    "feedback@#absent": "feedback@#feedbackAttendance .feedback-student-chips label:first-child",
+    "feedback@#extraAbsent": 'feedbackattendance@#feedbackAttendance [name="extraAbsent"]',
+    "feedback@#clearAbsent": "feedbackabsent@[data-feedback-clear-absent]",
+    "feedback@#settings": "feedback@.feedback-message-settings > summary",
+    "feedback@#prepare": "feedbackabsent@#feedbackText",
+    "feedback@#copy": "feedbackabsent@[data-feedback-copy]",
+    "feedback@[data-feedback-add-group]": "schedule@[data-feedback-add-group]",
+    "feedback@[data-feedback-group]": "feedbackown@.feedback-toolbar > .feedback-picker",
+    "feedback@#feedbackLesson": "feedbackstalesettings@#feedbackLesson",
+    "feedback@.feedback-generate": "feedbackstale@[data-feedback-rebuild]",
+    "feedbackmanual@#manual": "feedback@#feedbackTab-manual",
     "feedbackmanual@#course": "feedbackmanual@#feedbackCourse",
-    "feedbackmanual@#absent": 'feedbackmanual@[name="extraAbsent"]',
-    "feedbackmanual@#coins": 'feedbackmanual@[name="coins"]',
-    "feedbackmanual@#prepare": "feedbackmanual@.feedback-generate",
-    "feedbackmanual@#copy": "feedbackmanual@[data-feedback-copy]",
-    "schedule@#schedule": "schedule@.feedback-schedule-settings summary",
+    "feedbackmanual@#absent": 'feedbackcontent@[name="extraAbsent"]',
+    "feedbackmanual@#coins": 'feedbackcontent@[name="coins"]',
+    "feedbackmanual@#prepare": "feedbackcontent@.feedback-generate",
+    "feedbackmanual@#copy": "feedbackresult@[data-feedback-copy]",
+    "schedule@#schedule": "feedback@[data-feedback-manage]",
     "schedule@#date": 'schedule@[data-feedback-schedule-row] [name="date"]',
     "schedule@#repeat": 'schedulerepeat@#feedbackRepeatForm [type="submit"]',
     "schedule@#add": "schedule@[data-feedback-add-custom]",
     "schedule@#disabled": 'schedule@[name="skipped"]',
     "schedule@#save": 'schedule@#feedbackScheduleForm [type="submit"]',
-    "schedule@#feedbackActiveLesson": "schedule@[data-feedback-row]",
+    "schedule@#feedbackActiveLesson": "feedbackcalendar@.feedback-weeks .feedback-repeat-badge",
     "assemble@[data-fulfillment-confirm]": "assemble@[data-fulfillment-confirm-picks]",
     "distribute@[data-fulfillment-confirm]": "distribute@[data-fulfillment-deliver-selected]",
     'orders@[data-order-status="assign"]': 'orders@[data-order-status="fulfillment_assign"]',

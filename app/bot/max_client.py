@@ -15,7 +15,8 @@ except Exception:
     pass
 
 API_BASE = os.getenv("MAX_API_BASE", "https://platform-api2.max.ru")
-UPDATE_TYPES = "message_created,bot_started,bot_stopped,message_callback"
+BOT_EVENTS = ("bot_started", "bot_stopped")
+UPDATE_TYPES = ",".join(BOT_EVENTS)
 
 
 class MaxApiError(RuntimeError):

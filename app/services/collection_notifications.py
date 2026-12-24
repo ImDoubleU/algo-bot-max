@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select
 
-from app.bot.keyboards import build_miniapp_url, inline_keyboard, miniapp_button
+from app.bot.keyboards import build_miniapp_url, miniapp_keyboard
 from app.bot.max_client import MaxApiClient
 from app.core.config import get_settings, is_placeholder
 from app.models.account import MaxAccount
@@ -88,9 +88,7 @@ async def deliver_next(db, client, *, now=None):
             client.send_message,
             user_id=account.max_user_id,
             text=item.message,
-            attachments=inline_keyboard(
-                [[miniapp_button("Открыть Algo MAX", build_miniapp_url())]]
-            ),
+            attachments=miniapp_keyboard("Открыть Algo MAX", build_miniapp_url()),
         )
         item.sent_at = now
         item.last_error = None

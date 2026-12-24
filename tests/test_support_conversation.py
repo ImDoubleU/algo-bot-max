@@ -8,8 +8,7 @@ from test_support import auth, event, image, ticket
 from test_support import support_client as _support_client
 
 from app.bot.max_client import SimulationMaxClient
-from app.bot.max_long_polling import LongPollingBot
-from app.bot.support import handle_support_message, is_navigation_message
+from app.core.config import get_settings
 from app.models.support import SupportConversation, SupportReply, SupportTicket
 from app.services.support import deliver_next_reply, notify_next_message
 
@@ -34,7 +33,9 @@ def create_answered(c, factory):
             assert await deliver_next_reply(db, client)
 
     asyncio.run(deliver())
-    assert f"support:reply:{tid}" in str(client.calls[-1]["attachments"])
+    sent = client.calls[-1]
+    assert sent["user_id"] == 77 and "Попробуйте ещё раз" in sent["text"]
+    assert "кнопк" not in sent["text"] and not sent.get("attachments")
     return tid
 
 
@@ -160,6 +161,33 @@ def test_closed_ticket_requires_explicit_button_and_can_be_reopened(support_clie
     assert inbox(c)["items"][0]["status"] == "new"
 
 
+@pytest.mark.parametrize("status", ["waiting", "resolved"])
+def test_closed_intake_keeps_old_conversations_read_only_for_users(
+    support_client, monkeypatch, status,
+):
+    c, factory = support_client
+    tid = create_answered(c, factory)
+    assert event(c, "reply", ticket_id=tid).json()["active"]
+    monkeypatch.setattr(get_settings(), "support_intake_open", False)
+    url = f"/api/v1/support/tickets/{tid}"
+    assert c.patch(url, headers=auth(4242), json={"status": status}).status_code == 200
+    for action in ("message", "reply", "choose", "message"):
+        response = event(c, action, ticket_id=tid, text="Ещё вопрос")
+        assert response.status_code == 200 and response.json()["active"] is False
+    archive = inbox(c)
+    assert archive["total"] == 1 and archive["unread_total"] == 0
+    record = archive["items"][0]
+    assert record["status"] == status and len(record["replies"]) == 1
+
+    async def verify_no_notifications():
+        client = SimulationMaxClient()
+        async with factory() as db:
+            assert not await notify_next_message(db, client, 4242)
+        assert not client.sent_messages
+
+    asyncio.run(verify_no_notifications())
+
+
 def test_new_ticket_draft_is_not_mixed_with_conversation(support_client):
     c, factory = support_client
     tid = create_answered(c, factory)
@@ -253,35 +281,3 @@ def test_delivery_does_not_hide_message_received_after_staff_queued_reply(suppor
             assert (await db.get(SupportTicket, tid)).status == "new"
 
     asyncio.run(send())
-
-
-@pytest.mark.parametrize("text", ["/start shop_bor~123", "start", "shop_bor~123",
-    "cid_123", "staffi_abc", "https://max.ru/bot?start=shop_bor~123"])
-def test_commands_and_invitation_links_bypass_support(text):
-    assert is_navigation_message(text)
-    calls = []
-
-    class Backend:
-        def support_event(self, **fields):
-            calls.append(fields)
-            return {"active": False}
-
-    bot = LongPollingBot(SimulationMaxClient(), backend_client=Backend())
-    assert handle_support_message(bot, 77, {"text": text}) is None
-    assert calls[-1]["action"] == "cancel"
-
-
-def test_reply_callback_wiring():
-    calls = []
-
-    class Backend:
-        def support_event(self, **fields):
-            calls.append(fields)
-            return {"active": True, "stage": "conversation", "ticket_id": 12, "text": "Ответ"}
-
-    client = SimulationMaxClient()
-    bot = LongPollingBot(client, backend_client=Backend())
-    bot.handle_message_callback({"callback": {"user": {"user_id": 77},
-        "payload": "support:reply:12", "callback_id": "cb"}})
-    assert calls[-1]["ticket_id"] == 12
-    assert calls[-1]["action"] == "reply"

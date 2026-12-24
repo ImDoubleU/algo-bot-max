@@ -33,9 +33,7 @@ WAITING_MESSAGE = (
     "когда подключение станет доступно.\n\n"
     "Если у вас есть вопросы, обратитесь к вашему куратору."
 )
-ALREADY_CONNECTED_MESSAGE = (
-    "Ваш аккаунт MAX уже подключён. Откройте личный кабинет из меню бота."
-)
+ALREADY_CONNECTED_MESSAGE = "Ваш аккаунт MAX уже подключён. Откройте личный кабинет в Algo MAX."
 
 
 async def account_has_access(db, account_id):

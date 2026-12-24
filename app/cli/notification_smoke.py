@@ -7,13 +7,7 @@ import time
 from dataclasses import dataclass
 from urllib import parse
 
-from app.bot.keyboards import (
-    build_miniapp_url,
-    cabinet_keyboard,
-    inline_keyboard_with_main_menu,
-    miniapp_button,
-    staff_approval_keyboard,
-)
+from app.bot.keyboards import build_miniapp_url, cabinet_keyboard, miniapp_keyboard
 from app.bot.max_client import MaxApiClient, MaxApiError
 from app.core.config import get_settings, is_placeholder
 from app.models.enums import OrderStatus
@@ -47,8 +41,7 @@ def _miniapp_attachments(
         view=view,
         product_id=product_id,
     )
-    rows = [[miniapp_button(button_label, miniapp_url)]] if miniapp_url else []
-    attachments = inline_keyboard_with_main_menu(rows)
+    attachments = miniapp_keyboard(button_label, miniapp_url)
     if image_url:
         attachments.insert(0, {"type": "image", "payload": {"url": image_url}})
     return attachments
@@ -201,7 +194,12 @@ def build_cases(
                 "Организация: Тестовый партнер\n"
                 "Роль: Преподаватель"
             ),
-            attachments=staff_approval_keyboard("notification-smoke"),
+            attachments=_miniapp_attachments(
+                user_id=user_id,
+                tenant_slug=tenant_slug,
+                view="dashboard",
+                button_label="Открыть Algo MAX",
+            ),
         ),
         NotificationCase(
             key="staff_approved",
@@ -210,7 +208,7 @@ def build_cases(
                 "Доступ сотрудника подтвержден.\n\n"
                 "Город: Тестовый город\n"
                 "Роль: Преподаватель\n\n"
-                "Рабочий кабинет доступен в главном меню."
+                "Рабочий кабинет доступен в Algo MAX."
             ),
             attachments=cabinet_keyboard(
                 user_id=user_id,
@@ -226,7 +224,7 @@ def build_cases(
                 "Город: Тестовый город\n"
                 "Роль: Преподаватель"
             ),
-            attachments=inline_keyboard_with_main_menu([]),
+            attachments=[],
         ),
     ]
     return cases

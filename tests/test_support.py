@@ -25,6 +25,7 @@ from app.services.support import deliver_next_reply, notification_loop
 @pytest.fixture
 def support_client(monkeypatch):
     monkeypatch.setattr(get_settings(), "initial_superadmin_max_user_id", "4242")
+    monkeypatch.setattr(get_settings(), "support_intake_open", True)
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
 
     async def init():
@@ -64,8 +65,10 @@ def image():
 
 def test_ticket_unlinked_identity_and_owner_only_inbox(support_client):
     c, _ = support_client
-    assert c.get("/api/v1/support/context", headers=auth()).json() == {"inbox_enabled": False}
-    assert c.get("/api/v1/support/context", headers=auth(4242)).json() == {"inbox_enabled": True}
+    for user in (77, 4242):
+        assert c.get("/api/v1/support/context", headers=auth(user)).json() == {
+            "inbox_enabled": user == 4242, "intake_enabled": True,
+        }
     submitted = c.post("/api/v1/support/tickets", headers=auth(), json=ticket())
     assert submitted.status_code == 201
     assert c.get("/api/v1/support/tickets", headers=auth()).status_code == 403
@@ -190,31 +193,36 @@ def test_bot_cancel_deletes_unsubmitted_photos_and_spoof_denied(support_client):
     assert event(c, "message", text="Привет").json()["active"] is False
 
 
-def test_bot_wiring_handles_photo_only_message_and_callback():
-    calls = []
+@pytest.mark.parametrize("intake_open", [False, True])
+def test_bot_never_routes_chat_messages_or_old_ticket_buttons_to_support(
+    monkeypatch, tmp_path, intake_open,
+):
+    monkeypatch.setenv("MAX_ONBOARDING_STATE_PATH", str(tmp_path / "onboarding.sqlite3"))
+    monkeypatch.setattr(get_settings(), "support_intake_open", intake_open)
 
     class Backend:
         def support_event(self, **fields):
-            calls.append(fields)
-            return {"active": True, "stage": "photos", "text": "Готово"}
+            pytest.fail("The MAX bot must not forward messages to support")
 
     client = SimulationMaxClient()
     bot = LongPollingBot(client, backend_client=Backend())
-    bot.handle_message_created({"message": {"sender": {"user_id": 77},
-        "recipient": {"chat_id": 22}, "body": {"mid": "x", "attachments": [
-            {"type": "image", "payload": {"url": "https://example.com/photo.png"}},
-        ]}}})
-    assert calls[-1]["photo_urls"] == ["https://example.com/photo.png"]
-    assert calls[-1]["event_id"] == "x"
-    bot.handle_message_callback({"callback": {"user": {"user_id": 77},
-        "payload": "support:role:parent", "callback_id": "cb"}})
-    assert calls[-1]["role"] == "parent"
+    photo = {"type": "image", "payload": {"url": "https://example.com/photo.png"}}
+    for body in ({"text": "Не работает магазин"}, {"attachments": [photo]},
+                 {"attachments": [photo] * 6}):
+        bot.handle_message_created({"message": {"sender": {"user_id": 77},
+            "recipient": {"chat_id": 22}, "body": body}})
+    for action in ("start", "role:parent", "submit", "cancel", "reply:12", "choose:12", "exit"):
+        bot.handle_message_callback({"callback": {"user": {"user_id": 77},
+            "payload": f"support:{action}", "callback_id": "cb"}})
+    assert client.sent_messages == []
 
 
 def test_notification_only_to_owner_and_failure_is_retried(support_client, monkeypatch):
     c, factory = support_client
     c.post("/api/v1/support/tickets", headers=auth(), json=ticket(
         city_name="Бор", child_full_name="Константин Агафонов"))
+    # Closing intake must not discard notifications already queued for the owner.
+    monkeypatch.setattr(get_settings(), "support_intake_open", False)
     calls = []
 
     class FakeMax:
@@ -265,9 +273,13 @@ def test_notification_only_to_owner_and_failure_is_retried(support_client, monke
                for call in calls)
 
 
-def test_personal_reply_access_idempotency_retry_and_waiting_for_user(support_client):
+@pytest.mark.parametrize("intake_open", [False, True])
+def test_personal_reply_access_idempotency_retry_and_waiting_for_user(
+    support_client, monkeypatch, intake_open,
+):
     c, factory = support_client
     tid = c.post("/api/v1/support/tickets", headers=auth(), json=ticket()).json()["id"]
+    monkeypatch.setattr(get_settings(), "support_intake_open", intake_open)
     url = f"/api/v1/support/tickets/{tid}/replies"
     body = {"request_id": str(uuid4()), "message": "Связь восстановлена, попробуйте снова"}
     assert c.post(url, headers=auth(), json=body).status_code == 403
@@ -319,6 +331,7 @@ def test_personal_reply_access_idempotency_retry_and_waiting_for_user(support_cl
     assert len(sent) == 2
     assert all(item["user_id"] == 77 for item in sent)
     assert all(body["message"] in item["text"] for item in sent)
+    assert all(not item.get("attachments") and "кнопк" not in item["text"] for item in sent)
     inbox = c.get("/api/v1/support/tickets", headers=auth(4242)).json()
     assert inbox["items"][0]["replies"][0]["status"] == "sent"
 

@@ -1,657 +1,282 @@
-from __future__ import annotations
+"""MAX accepts link launches and revocations only. No chat actions or live MAX calls."""
 
-from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
 import app.bot.max_long_polling as max_bot
-from app.bot.keyboards import (
-    CALLBACK_KNOWLEDGE,
-    CALLBACK_MENU,
-    CALLBACK_ONBOARDING_CANCEL,
-    CALLBACK_ONBOARDING_RESTART,
-    CALLBACK_ROLE_PARENT,
-    CALLBACK_ROLE_STUDENT,
-)
-from main_bot import LongPollingBot, simulate_command
+from app.api.routes import max_webhook
+from app.bot.backend_client import AccessBackendClient, BackendApiError
+from app.bot.keyboards import build_miniapp_url
+from app.bot.max_client import UPDATE_TYPES, MaxApiError, SimulationMaxClient
+from app.bot.onboarding_state import OnboardingState
+from main_bot import LongPollingBot, simulate_callback, simulate_command
 
 
-@pytest.fixture(autouse=True)
-def isolated_onboarding_state(monkeypatch, tmp_path):
-    monkeypatch.setenv("MAX_ONBOARDING_STATE_PATH", str(tmp_path / "onboarding.sqlite3"))
-
-
-class FakeMaxClient:
-    def __init__(self) -> None:
-        self.sent_messages: list[dict[str, Any]] = []
-
-    def get_me(self) -> dict[str, Any]:
-        return {
-            "user_id": 999,
-            "username": "AlgoBot",
-            "first_name": "Algo MAX",
-        }
-
-    def send_message(
-        self,
-        *,
-        text: str,
-        attachments: list[dict[str, Any]] | None = None,
-        user_id: int | None = None,
-        chat_id: int | None = None,
-    ) -> dict[str, Any]:
-        self.sent_messages.append(
-            {
-                "text": text,
-                "attachments": attachments,
-                "user_id": user_id,
-                "chat_id": chat_id,
-            }
-        )
-        return {}
-
-
-class FakeBackendClient:
-    def __init__(self, *, linked: bool = True) -> None:
-        self.linked = linked
-        self.resolve_calls: list[dict[str, Any]] = []
-        self.link_calls: list[dict[str, Any]] = []
-        self.revoke_calls: list[dict[str, Any]] = []
-        self.staff_invitation_calls: list[dict[str, Any]] = []
-
-    def get_session(self, *, tenant_slug: str, max_user_id: int) -> dict[str, Any]:
-        if not self.linked:
-            return {
-                "tenant_slug": tenant_slug,
-                "has_access": False,
-                "account": None,
-                "staff_roles": [],
-                "student_roles": [],
-                "students": [],
-                "access_links": [],
-                "staff_assignments": [],
-                "orders": [],
-                "ledger": [],
-            }
-        return {
-            "tenant_slug": tenant_slug,
-            "has_access": True,
-            "account": {
-                "max_user_id": max_user_id,
-                "username": "admin_user",
-                "display_name": "Администратор",
-            },
-            "staff_roles": ["admin"],
-            "student_roles": [],
-            "students": [],
-            "access_links": [],
-            "staff_assignments": [],
-            "orders": [],
-            "ledger": [],
-        }
-
-    def resolve_contact(
-        self,
-        *,
-        tenant_slug: str,
-        contact_id: str,
-        max_user_id: int | None,
-        username: str | None = None,
-        display_name: str | None = None,
-    ) -> dict[str, Any]:
-        self.resolve_calls.append(
-            {
-                "tenant_slug": tenant_slug,
-                "contact_id": contact_id,
-                "max_user_id": max_user_id,
-            }
-        )
-        return {
-            "contact_id": contact_id,
-            "contact_display_name": "Елена Воронова",
-            "students": [
-                {
-                    "student_id": "11111111-1111-1111-1111-111111111111",
-                    "display_name": "Воронова Александра",
-                    "group_name": "Python Start",
-                    "venue_name": "Союзный 45",
-                    "teacher_name": "Анна Петрова",
-                },
-                {
-                    "student_id": "22222222-2222-2222-2222-222222222222",
-                    "display_name": "Воронова Мария",
-                    "group_name": "Python Start",
-                    "venue_name": "Союзный 45",
-                    "teacher_name": "Анна Петрова",
-                },
-            ],
-        }
-
-    def create_links(
-        self,
-        *,
-        tenant_slug: str,
-        contact_id: str,
-        max_user_id: int,
-        role: str,
-        username: str | None,
-        display_name: str | None,
-    ) -> dict[str, Any]:
-        self.link_calls.append(
-            {
-                "tenant_slug": tenant_slug,
-                "contact_id": contact_id,
-                "max_user_id": max_user_id,
-                "role": role,
-                "username": username,
-                "display_name": display_name,
-            }
-        )
-        self.linked = True
-        return {"links": [{"id": "link-1"}, {"id": "link-2"}]}
-
-    def revoke_stopped_bot_access(
-        self,
-        *,
-        tenant_slug: str,
-        max_user_id: int,
-    ) -> dict[str, Any]:
-        self.revoke_calls.append({"tenant_slug": tenant_slug, "max_user_id": max_user_id})
-        return {
-            "revoked_account_links": 1,
-            "revoked_child_links": 1,
-            "affected_tenants": 1,
-        }
-
-    def get_staff_onboarding_options(
-        self,
-        *,
-        tenant_slug: str,
-        max_user_id: int,
-    ) -> dict[str, Any]:
-        return {
-            "tenants": [
-                {
-                    "tenant_slug": "n-novgorod",
-                    "tenant_name": "Нижний Новгород",
-                    "city_name": "Нижний Новгород",
-                }
-            ],
-            "roles": ["partner_director", "admin", "curator", "teacher"],
-        }
-
-    def redeem_staff_invitation(
-        self,
-        *,
-        token: str,
-        max_user_id: int,
-        auth_tenant_slug: str,
-        username: str | None = None,
-        display_name: str | None = None,
-    ) -> dict[str, Any]:
-        self.staff_invitation_calls.append(
-            {
-                "token": token,
-                "max_user_id": max_user_id,
-                "auth_tenant_slug": auth_tenant_slug,
-                "username": username,
-                "display_name": display_name,
-            }
-        )
-        return {
-            "tenant_slug": "n-novgorod",
-            "tenant_name": "Нижний Новгород",
-            "city_name": "Нижний Новгород",
-            "role": "teacher",
-            "assignment": {"role": "teacher"},
-        }
-
-
-def _message(text: str, *, user_id: int = 1, chat_id: int = 10) -> dict[str, Any]:
-    return {
-        "message": {
-            "sender": {
-                "user_id": user_id,
-                "username": "user_one",
-                "first_name": "Иван",
-                "last_name": "Петров",
-            },
-            "recipient": {"chat_id": chat_id},
-            "body": {"text": text},
-        }
-    }
-
-
-def _callback(payload: str, *, user_id: int = 1, chat_id: int = 10) -> dict[str, Any]:
-    return {
-        "callback": {
-            "payload": payload,
-            "user": {
-                "user_id": user_id,
-                "username": "user_one",
-                "first_name": "Иван",
-                "last_name": "Петров",
-            },
-            "message": {"recipient": {"chat_id": chat_id}},
-        }
-    }
-
-
-def _buttons(message: dict[str, Any]) -> list[dict[str, Any]]:
-    attachments = message.get("attachments") or []
-    rows = attachments[0]["payload"]["buttons"] if attachments else []
-    return [button for row in rows for button in row]
-
-
-def test_build_miniapp_url_keeps_registered_url_exact(monkeypatch) -> None:
+@pytest.fixture
+def bot(tmp_path, monkeypatch):
     monkeypatch.setenv("MAX_MINIAPP_URL", "https://example.test/miniapp?source=max")
     monkeypatch.setenv("MAX_BOT_USERNAME", "example_bot")
-
-    url = max_bot.build_miniapp_url(
-        user_id=53364725,
-        tenant_slug="n-novgorod",
-        view="orders",
-    )
-
-    assert url == "https://example.test/miniapp?source=max"
-    button = max_bot.main_menu_keyboard(
-        user_id=53364725,
-        tenant_slug="n-novgorod",
-    )[0]["payload"]["buttons"][0][0]
-    assert button["type"] == "open_app"
-    assert button["web_app"] == "example_bot"
-
-
-def test_start_for_unlinked_user_opens_role_selection() -> None:
-    response = simulate_command(
-        command_text="/start",
-        user_id=1,
-        backend_client=FakeBackendClient(linked=False),
-        default_tenant_slug="n-novgorod",
-    )
-
-    assert "Вход · шаг 1 из 2" in response["text"]
-    assert "QR-код из кабинета преподавателя или родителя" in response["text"]
-    payloads = {button.get("payload") for button in _buttons(response)}
-    assert CALLBACK_ROLE_PARENT in payloads
-    assert CALLBACK_ROLE_STUDENT in payloads
-    assert CALLBACK_MENU in payloads
-
-
-def test_unlinked_parent_is_told_to_use_the_school_email() -> None:
-    client = FakeMaxClient()
-    bot = LongPollingBot(
-        client,
-        backend_client=FakeBackendClient(linked=False),
-        default_tenant_slug="n-novgorod",
-    )
-
-    bot.handle_message_callback(_callback(CALLBACK_ROLE_PARENT))
-
-    response = client.sent_messages[-1]
-    assert "Данные персональной ссылки пока не получены" in response["text"]
-    assert "Перейдите по персональной ссылке" in response["text"]
-    assert "отправьте указанный в нем ID" in response["text"]
-
-
-def test_unlinked_student_is_told_to_request_teacher_qr() -> None:
-    client = FakeMaxClient()
-    bot = LongPollingBot(
-        client,
-        backend_client=FakeBackendClient(linked=False),
-        default_tenant_slug="n-novgorod",
-    )
-
-    bot.handle_message_callback(_callback(CALLBACK_ROLE_STUDENT))
-
-    response = client.sent_messages[-1]
-    assert "Попросите преподавателя открыть QR-код ученика" in response["text"]
-    assert "Если родитель уже подключен" in response["text"]
-
-
-def test_start_for_linked_staff_opens_role_menu() -> None:
-    response = simulate_command(
-        command_text="start",
-        user_id=1,
-        backend_client=FakeBackendClient(linked=True),
-        default_tenant_slug="n-novgorod",
-    )
-
-    assert "Рабочий кабинет" in response["text"]
-    button_texts = {button.get("text") for button in _buttons(response)}
-    assert "Открыть рабочий кабинет" in button_texts
-    assert "Обратная связь" not in button_texts
-    assert "База знаний" in button_texts
-
-
-def test_removed_text_command_redirects_to_inline_menu() -> None:
-    backend = FakeBackendClient(linked=True)
-    response = simulate_command(
-        command_text="/buy PEN-LOGO 2",
-        user_id=1,
+    backend = Mock(spec=AccessBackendClient)
+    backend.resolve_contact.return_value = {"contact_id": "681"}
+    backend.create_links.return_value = {"links": [{"id": "link-1"}]}
+    backend.create_student_invite_link.return_value = {
+        "tenant_slug": "bor",
+        "student_name": "Алиса",
+        "group_name": "Питон",
+    }
+    backend.redeem_staff_invitation.return_value = {
+        "tenant_slug": "bor",
+        "city_name": "Бор",
+        "role": "teacher",
+    }
+    backend.revoke_stopped_bot_access.return_value = {}
+    return LongPollingBot(
+        SimulationMaxClient(),
         backend_client=backend,
-        default_tenant_slug="n-novgorod",
-    )
-
-    assert response["text"] == (
-        "Текстовые команды больше не используются. Выберите нужный раздел кнопкой."
-    )
-    assert backend.resolve_calls == []
-    assert response["attachments"]
-
-
-def test_plain_contact_id_resolves_students_and_shows_roles() -> None:
-    client = FakeMaxClient()
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(
-        client,
-        backend_client=backend,
-        default_tenant_slug="n-novgorod",
-    )
-
-    bot.handle_message_created(_message("30420713"))
-
-    response = client.sent_messages[-1]
-    assert "Найдены ученики:" in response["text"]
-    assert "Воронова Александра" in response["text"]
-    assert "Воронова Мария" in response["text"]
-    assert bot.pending_contact_ids[1].contact_id == "30420713"
-    payloads = {button.get("payload") for button in _buttons(response)}
-    assert {CALLBACK_ROLE_PARENT, CALLBACK_ROLE_STUDENT}.issubset(payloads)
-
-
-def test_role_callback_creates_parent_links() -> None:
-    client = FakeMaxClient()
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(
-        client,
-        backend_client=backend,
-        default_tenant_slug="n-novgorod",
-    )
-    bot.handle_message_created(_message("30420713"))
-
-    bot.handle_message_callback(_callback(CALLBACK_ROLE_PARENT))
-
-    response = client.sent_messages[-1]
-    assert "Профиль привязан" in response["text"]
-    assert "Связанных учеников: 2" in response["text"]
-    assert backend.link_calls[0]["role"] == "parent"
-    assert 1 not in bot.pending_contact_ids
-
-
-def test_onboarding_can_be_cancelled_and_restarted() -> None:
-    client = FakeMaxClient()
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(
-        client,
-        backend_client=backend,
-        default_tenant_slug="n-novgorod",
-    )
-    bot.handle_message_created(_message("30420713"))
-
-    bot.handle_message_callback(_callback(CALLBACK_ONBOARDING_CANCEL))
-    assert "Вход отменен" in client.sent_messages[-1]["text"]
-    assert 1 not in bot.pending_contact_ids
-
-    bot.handle_message_callback(_callback(CALLBACK_ONBOARDING_RESTART))
-    assert "Вход · шаг 1 из 2" in client.sent_messages[-1]["text"]
-
-
-def test_removed_staff_sections_return_current_menu() -> None:
-    client = FakeMaxClient()
-    bot = LongPollingBot(
-        client,
-        backend_client=FakeBackendClient(linked=True),
-        default_tenant_slug="n-novgorod",
-    )
-
-    bot.handle_message_callback(_callback(CALLBACK_KNOWLEDGE))
-    assert client.sent_messages[-1]["text"].startswith("База знаний")
-
-    bot.handle_message_callback(_callback("feedback"))
-    assert "раздел перенесен в личный кабинет" in client.sent_messages[-1]["text"]
-
-    bot.handle_message_callback(_callback("catalog"))
-    assert "раздел перенесен в личный кабинет" in client.sent_messages[-1]["text"]
-
-
-def test_main_menu_callback_returns_role_specific_menu() -> None:
-    client = FakeMaxClient()
-    bot = LongPollingBot(
-        client,
-        backend_client=FakeBackendClient(linked=True),
-        default_tenant_slug="n-novgorod",
-    )
-
-    bot.handle_message_callback(_callback(CALLBACK_MENU))
-
-    assert client.sent_messages[-1]["text"].startswith("Кабинет администратора")
-
-
-def test_bot_stopped_revokes_access_and_clears_pending_state() -> None:
-    client = FakeMaxClient()
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(
-        client,
-        backend_client=backend,
-        default_tenant_slug="n-novgorod",
-    )
-    bot.handle_message_created(_message("30420713"))
-    assert 1 in bot.pending_contact_ids
-
-    bot.handle_bot_stopped({"user": {"user_id": 1}})
-
-    assert 1 not in bot.pending_contact_ids
-    assert backend.revoke_calls == [{"tenant_slug": "n-novgorod", "max_user_id": 1}]
-
-
-def test_staff_deeplink_submits_preselected_role_request() -> None:
-    client = FakeMaxClient()
-    bot = LongPollingBot(
-        client,
-        backend_client=FakeBackendClient(linked=False),
-        default_tenant_slug="n-novgorod",
-    )
-    bot.staff_approver_user_id = 53364725
-
-    response = bot.handle_contact_payload_response(
-        payload="staff_n-novgorod~curator",
-        user_id=901,
-        username="curator_demo",
-        display_name="Куратор Демо",
-    )
-
-    assert response is not None
-    assert "Заявка отправлена на подтверждение" in response.text
-    assert "Роль: Куратор" in response.text
-    request = next(iter(bot.pending_staff_requests.values()))
-    assert request.tenant_slug == "n-novgorod"
-    assert request.role == "curator"
-    assert client.sent_messages[-1]["user_id"] == 53364725
-
-
-def test_staff_deeplink_does_not_notify_superadmin_when_approvals_are_disabled() -> None:
-    client = FakeMaxClient()
-    bot = LongPollingBot(
-        client,
-        backend_client=FakeBackendClient(linked=False),
-        default_tenant_slug="n-novgorod",
-    )
-    bot.staff_approver_user_id = None
-
-    response = bot.handle_contact_payload_response(
-        payload="staff_n-novgorod~teacher",
-        user_id=903,
-        username="teacher_without_invite",
-        display_name="Преподаватель Без Приглашения",
-    )
-
-    assert response is not None
-    assert "Регистрация по общей ссылке отключена" in response.text
-    assert "персональную ссылку" in response.text
-    assert client.sent_messages == []
-    assert bot.pending_staff_requests == {}
-
-
-def test_unique_staff_invitation_is_activated_immediately() -> None:
-    client = FakeMaxClient()
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(
-        client,
-        backend_client=backend,
-        default_tenant_slug="n-novgorod",
-    )
-    token = "AbCdEfGhIjKlMnOpQrStUvWxYz_12345"
-
-    response = bot.handle_contact_payload_response(
-        payload=f"staffi_{token}",
-        user_id=902,
-        username="teacher_demo",
-        display_name="Преподаватель Демо",
-    )
-
-    assert response is not None
-    assert "Доступ сотрудника подключен" in response.text
-    assert "Роль: Преподаватель" in response.text
-    assert bot.user_menu_roles[(902, "n-novgorod")] == "teacher"
-    assert backend.staff_invitation_calls[0]["token"] == token
-
-
-def test_used_staff_invitation_points_to_miniapp(monkeypatch) -> None:
-    backend = FakeBackendClient()
-
-    def redeem_used_invitation(**kwargs):
-        raise max_bot.BackendApiError(
-            "HTTP 409 Conflict",
-            status_code=409,
-            detail="Это приглашение уже использовано",
-        )
-
-    monkeypatch.setattr(backend, "redeem_staff_invitation", redeem_used_invitation)
-    bot = LongPollingBot(FakeMaxClient(), backend_client=backend, default_tenant_slug="n-novgorod")
-
-    response = bot.handle_contact_payload_response(
-        payload="staffi_AbCdEfGhIjKlMnOpQrStUvWxYz_12345",
-        user_id=902,
-        username="teacher_demo",
-        display_name="Преподаватель Демо",
-    )
-
-    assert response is not None
-    assert "ссылка-приглашение уже использована" in response.text
-    assert "нажмите «Открыть» внизу чата" in response.text
-    assert any(
-        button["text"] == "Открыть рабочий кабинет"
-        for row in response.attachments[0]["payload"]["buttons"]
-        for button in row
+        default_tenant_slug="default",
+        onboarding_state_path=tmp_path / "onboarding.sqlite3",
     )
 
 
-def test_student_invitation_confirms_binding_without_promising_access(monkeypatch) -> None:
-    backend = FakeBackendClient(linked=False)
-    monkeypatch.setattr(
-        backend,
-        "create_student_invite_link",
-        lambda **kwargs: {
-            "tenant_slug": "n-novgorod",
-            "student_name": "Романов Даниил",
-            "group_name": "ВП1 сб 12:30 С БОР",
-        },
-        raising=False,
-    )
-    bot = LongPollingBot(
-        FakeMaxClient(),
-        backend_client=backend,
-        default_tenant_slug="n-novgorod",
+def start(bot, payload):
+    bot.handle_update(
+        {
+            "update_type": "bot_started",
+            "payload": payload,
+            "chat_id": 88,
+            "user": {"user_id": 77, "username": "demo", "first_name": "Анна", "last_name": "Л."},
+        }
     )
 
-    response = bot.handle_student_invitation_response(token="teacher-token", user_id=9901)
 
-    assert "Профиль Романов Даниил привязан." in response.text
-    assert "Группа: ВП1 сб 12:30 С БОР." in response.text
-    assert "Откройте приложение" in response.text
-    assert "Теперь можно открыть магазин" not in response.text
-    assert bot.user_menu_roles[(9901, "n-novgorod")] == "student"
-
-
-def test_bot_ignores_its_own_messages() -> None:
-    client = FakeMaxClient()
-    bot = LongPollingBot(
-        client,
-        backend_client=FakeBackendClient(linked=False),
-        default_tenant_slug="n-novgorod",
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Текст",
+        "/start",
+        "/help",
+        "/shop",
+        "/start shop_bor~681",
+        "681",
+        "cid_681",
+        "https://max.ru/example_bot?start=shop_bor~681",
+        "student_token",
+        "/staff",
+        "",
+    ],
+)
+def test_messages_are_inert(bot, text):
+    bot.handle_update(
+        {
+            "update_type": "message_created",
+            "message": {
+                "sender": {"user_id": 77},
+                "body": {"text": text},
+            },
+        }
     )
-
-    bot.handle_message_created(_message("/start", user_id=999))
-
-    assert client.sent_messages == []
+    assert not bot.client.sent_messages and not bot.backend_client.mock_calls
 
 
-def test_parent_link_context_survives_bot_restart():
-    backend = FakeBackendClient(linked=False)
-    first = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    first.handle_contact_payload_response(payload="cid_30420713", user_id=77)
-    second = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    result = second.handle_role_selection_response(user_id=77, role="parent")
-    assert "Профиль привязан" in result.text
-    assert backend.link_calls[-1]["contact_id"] == "30420713"
-    third = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    third.restore_onboarding(77)
-    assert 77 not in third.pending_contact_ids
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "menu",
+        "role:parent",
+        "support:start",
+        "support:reply:5",
+        "knowledge",
+        "staff_join:approve:2",
+        "pending:confirm:5",
+        "onboarding:restart",
+        "help",
+        "miniapp:open",
+    ],
+)
+def test_callback_cannot_continue_old_workflow(bot, payload):
+    bot.handle_update(
+        {
+            "update_type": "message_callback",
+            "callback": {
+                "payload": payload,
+                "user": {"user_id": 77},
+                "callback_id": "test",
+            },
+        }
+    )
+    assert not bot.client.sent_messages and not bot.backend_client.mock_calls
 
 
-def test_expired_parent_link_context_is_not_used(monkeypatch):
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    bot.handle_contact_payload_response(payload="cid_30420713", user_id=77)
-    now = max_bot.time.time()
-    monkeypatch.setattr(max_bot.time, "time", lambda: now + 1801)
-    restarted = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    result = restarted.handle_role_selection_response(user_id=77, role="parent")
-    assert "Время подтверждения ссылки истекло" in result.text
-    assert backend.link_calls == []
+def test_simulation_has_no_chat_replies(bot):
+    args = dict(user_id=77, backend_client=bot.backend_client, default_tenant_slug="default")
+    assert simulate_command(command_text="/start", **args) == {}
+    assert simulate_callback(payload="support:start", **args) == {}
+    assert not bot.backend_client.mock_calls
 
 
-def test_pasted_max_letter_url_resolves_payload_without_logging_contact(caplog):
-    import logging
-
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    with caplog.at_level(logging.INFO, logger="algo_bot_max.bot"):
-        result = bot.handle_contact_payload_response(
-            payload="https://max.ru/AlgoBot?start=cid_30420713",
-            user_id=77,
-        )
-    assert "Найдены ученики" in result.text
-    assert backend.resolve_calls[-1]["contact_id"] == "30420713"
-    assert "30420713" not in caplog.text
-    assert "https://max.ru" not in caplog.text
-    assert '"stage": "contact_resolved"' in caplog.text
+def test_launch_without_invitation_does_nothing(bot):
+    for payload in [None, "", "   "]:
+        start(bot, payload)
+    assert not bot.client.sent_messages and not bot.backend_client.mock_calls
 
 
-def test_pasted_student_url_uses_student_invitation_endpoint(monkeypatch):
-    backend = FakeBackendClient(linked=False)
-    calls = []
-    monkeypatch.setattr(
-        backend,
-        "create_student_invite_link",
-        lambda **kwargs: (
-            calls.append(kwargs)
-            or {
-                "student_name": "Саша",
-                "tenant_slug": "n-novgorod",
+@pytest.mark.parametrize(
+    "payload, tenant",
+    [
+        ("shop_bor~681", "bor"),
+        ("shop_681", "default"),
+        ("cid_681", "default"),
+        ("681", "default"),
+        ("contact_681", "default"),
+    ],
+)
+def test_parent_link_needs_no_followup_message(bot, payload, tenant, caplog):
+    start(bot, payload)
+    profile = dict(
+        tenant_slug=tenant,
+        contact_id="681",
+        max_user_id=77,
+        username="demo",
+        display_name="Анна Л.",
+    )
+    bot.backend_client.resolve_contact.assert_called_once_with(**profile)
+    bot.backend_client.create_links.assert_called_once_with(**profile, role="parent")
+    assert "681" not in caplog.text
+    (message,) = bot.client.sent_messages
+    assert "родителя" in message["text"] and "681" not in message["text"]
+    assert message["user_id"] == 77
+    assert build_miniapp_url(77, tenant, "orders") == "https://example.test/miniapp?source=max"
+    assert message["attachments"][0]["payload"]["buttons"] == [
+        [
+            {
+                "type": "open_app",
+                "text": "Открыть семейный кабинет",
+                "web_app": "example_bot",
             }
-        ),
-        raising=False,
+        ]
+    ]
+
+
+def test_failed_link_cannot_bind_previous_contact_even_after_restart(bot):
+    OnboardingState(bot.onboarding_state_path).save(
+        77,
+        contact_id="100",
+        tenant_slug="old",
+        role="parent",
+        correlation_id="old",
+        ttl=600,
     )
-    bot = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    response = bot.handle_contact_payload_response(
-        payload="https://max.ru/AlgoBot?start=student_secret-token",
-        user_id=77,
+    bot.backend_client.resolve_contact.side_effect = BackendApiError("private", status_code=404)
+    start(bot, "shop_bor~681")
+    bot.handle_message_callback({"callback": {"user": {"user_id": 77}, "payload": "role:parent"}})
+    bot.backend_client.create_links.assert_not_called()
+    (message,) = bot.client.sent_messages
+    assert not message["attachments"] and "private" not in message["text"]
+
+
+def test_bot_stopped_revokes_access_and_clears_legacy_state_silently(bot):
+    storage = OnboardingState(bot.onboarding_state_path)
+    storage.save(
+        77, contact_id="100", tenant_slug="old", role="parent", correlation_id="old", ttl=600
     )
-    assert "Профиль Саша привязан" in response.text
-    assert calls[0]["token"] == "secret-token"
-    assert backend.resolve_calls == []
+    bot.handle_update({"update_type": "bot_stopped", "user": {"user_id": 77}})
+    bot.backend_client.revoke_stopped_bot_access.assert_called_once_with(
+        max_user_id=77,
+        tenant_slug="default",
+    )
+    assert not storage.get(77) and not bot.client.sent_messages
+
+
+def test_student_and_staff_links_open_the_app_without_menu(bot):
+    token = "AbCdEfGhIjKlMnOpQrStUvWxYz_12345"
+    start(bot, "student_token")
+    start(bot, "staffi_" + token)
+    child, staff = bot.client.sent_messages
+    assert "Алиса" in child["text"] and "Питон" in child["text"]
+    assert "Преподаватель" in staff["text"] and "Бор" in staff["text"]
+    assert bot.backend_client.create_student_invite_link.call_args.kwargs["token"] == "token"
+    assert bot.backend_client.redeem_staff_invitation.call_args.kwargs["token"] == token
+    assert not bot.backend_client.resolve_contact.called
+    for message in [child, staff]:
+        ((button,),) = message["attachments"][0]["payload"]["buttons"]
+        assert button["type"] == "open_app" and "payload" not in button
+
+
+def test_used_staff_link_returns_only_error(bot):
+    bot.backend_client.redeem_staff_invitation.side_effect = BackendApiError(
+        "private",
+        status_code=409,
+        detail="Это приглашение уже использовано",
+    )
+    start(bot, "staffi_AbCdEfGhIjKlMnOpQrStUvWxYz_12345")
+    (message,) = bot.client.sent_messages
+    assert "уже использована" in message["text"] and not message["attachments"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "staff_bor~teacher",
+        "shop_bor~",
+        "shop_",
+        "student_",
+        "staffi_bad",
+        "cid_",
+        "/help",
+    ],
+)
+def test_bad_invitation_or_obsolete_shared_staff_link_does_not_assign_access(bot, payload):
+    start(bot, payload)
+    (message,) = bot.client.sent_messages
+    assert message["text"] and not message["attachments"]
+    assert not bot.backend_client.mock_calls
+
+
+@pytest.mark.parametrize(
+    "method, payload",
+    [
+        ("resolve_contact", "shop_bor~681"),
+        ("create_links", "cid_681"),
+        ("create_student_invite_link", "student_teacher-token"),
+    ],
+)
+@pytest.mark.parametrize("existing_role,label", [("student", "ученик"), ("parent", "родитель")])
+def test_role_conflict_has_no_help_buttons(bot, method, payload, existing_role, label):
+    getattr(bot.backend_client, method).side_effect = BackendApiError(
+        "private",
+        status_code=409,
+        error_code="account_role_conflict",
+        existing_role=existing_role,
+    )
+    start(bot, payload)
+    (message,) = bot.client.sent_messages
+    assert f"Этот аккаунт MAX уже подключён как {label}." in message["text"]
+    assert "нужны отдельные аккаунты MAX" in message["text"]
+    assert "private" not in message["text"] and not message["attachments"]
+
+
+def test_rejected_application_button_falls_back_to_plain_confirmation(bot):
+    bot.client.send_message = Mock(side_effect=[MaxApiError("rejected"), {}])
+    start(bot, "shop_bor~681")
+    assert not bot.client.send_message.call_args.kwargs["attachments"]
+    assert bot.backend_client.create_links.call_count == 1
+
+
+def test_webhook_excludes_chat_before_storage(monkeypatch):
+    runtime = Mock()
+    monkeypatch.setattr(max_webhook, "get_webhook_runtime", lambda: runtime)
+    monkeypatch.setattr(max_webhook.get_settings(), "bot_mode", "webhook")
+    monkeypatch.setattr(max_webhook.get_settings(), "max_webhook_secret", "unit-test-only")
+    for kind in ("message_created", "message_callback"):
+        event = {"update_type": kind, "message": {"body": {"text": "private"}}}
+        assert max_webhook.receive_max_webhook(event, "unit-test-only") == {"ok": True}
+    runtime.submit.assert_not_called()
+    assert set(UPDATE_TYPES.split(",")) == {"bot_started", "bot_stopped"}
+    for kind in UPDATE_TYPES.split(","):
+        event = {"update_type": kind, "user": {"user_id": 77}, "payload": "shop_bor~681"}
+        max_webhook.receive_max_webhook(event, "unit-test-only")
+        runtime.submit.assert_called_with(event)
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 429, 500, None])
@@ -667,172 +292,3 @@ def test_binding_errors_never_expose_server_text(status):
     assert "HTTP" not in text
     assert "secret-token" not in text
     assert "500" not in text
-
-
-@pytest.mark.parametrize("entry", ["parent", "student", "resolve"])
-@pytest.mark.parametrize("existing_role, label", [("parent", "родитель"), ("student", "ученик")])
-def test_role_conflict_explains_separate_accounts_without_role_or_help_buttons(
-    monkeypatch, entry, existing_role, label,
-):
-    from app.bot.backend_client import BackendApiError
-
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(FakeMaxClient(), backend_client=backend)
-
-    def fail(**kwargs):
-        raise BackendApiError(
-            "private backend details", status_code=409, error_code="account_role_conflict",
-            existing_role=existing_role,
-        )
-
-    if entry == "parent":
-        bot.handle_contact_payload_response(payload="cid_30420713", user_id=77)
-        monkeypatch.setattr(backend, "create_links", fail)
-        response = bot.handle_role_selection_response(user_id=77, role="parent")
-    elif entry == "student":
-        monkeypatch.setattr(backend, "create_student_invite_link", fail, raising=False)
-        response = bot.handle_student_invitation_response(token="teacher-token", user_id=77)
-    else:
-        monkeypatch.setattr(backend, "resolve_contact", fail)
-        response = bot.handle_contact_payload_response(
-            payload="shop_n-novgorod~30420713", user_id=77,
-        )
-
-    assert "Родителю и ребёнку нужны отдельные аккаунты MAX" in response.text
-    assert f"Этот аккаунт MAX уже подключён как {label}." in response.text
-    assert "с одной из этих ролей" not in response.text
-    assert "Нельзя подключить один аккаунт одновременно как родителя и как ученика" in response.text
-    assert "ссылку из письма школы" in response.text
-    assert "QR-код в отдельном аккаунте MAX ребёнка" in response.text
-    assert "private backend details" not in response.text
-    buttons = [
-        button
-        for attachment in response.attachments
-        for row in attachment["payload"]["buttons"]
-        for button in row
-    ]
-    assert [button["text"] for button in buttons] == [
-        "Сообщить о проблеме",
-    ]
-    assert {button["payload"] for button in buttons} == {
-        "support:start",
-    }
-    assert backend.link_calls == []
-    assert bot.user_menu_roles == {}
-
-
-def test_restarted_parent_role_can_finish_with_contact_message():
-    backend = FakeBackendClient(linked=False)
-    first = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    first.handle_role_selection_response(user_id=1, role="parent")
-    client = FakeMaxClient()
-    restarted = LongPollingBot(client, backend_client=backend)
-    restarted.handle_message_created(_message("30420713"))
-    assert "Профиль привязан" in client.sent_messages[-1]["text"]
-    assert backend.link_calls[-1]["role"] == "parent"
-
-
-def test_other_bot_worker_cancellation_removes_cached_contact():
-    backend = FakeBackendClient(linked=False)
-    first = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    first.handle_contact_payload_response(payload="cid_30420713", user_id=77)
-    second = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    second.cancel_onboarding_response(77)
-    response = first.handle_role_selection_response(user_id=77, role="parent")
-    assert "Данные персональной ссылки пока не получены" in response.text
-    assert backend.link_calls == []
-
-
-def test_failed_new_contact_cannot_bind_previous_contact(monkeypatch):
-    from app.bot.backend_client import BackendApiError
-
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    bot.handle_contact_payload_response(payload="cid_30420713", user_id=77)
-
-    def fail(**kwargs):
-        raise BackendApiError("HTTP 404 Error: private details", status_code=404)
-
-    monkeypatch.setattr(backend, "resolve_contact", fail)
-    bot.handle_contact_payload_response(payload="cid_99999999", user_id=77)
-    response = bot.handle_role_selection_response(user_id=77, role="parent")
-    assert "Данные персональной ссылки пока не получены" in response.text
-    assert backend.link_calls == []
-
-
-def test_malformed_url_has_actionable_message():
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    response = bot.handle_contact_payload_response(payload="https://[", user_id=77)
-    assert "Ссылка повреждена" in response.text
-    assert backend.resolve_calls == []
-
-
-def test_other_worker_role_only_context_discards_cached_contact():
-    backend = FakeBackendClient(linked=False)
-    first = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    first.handle_contact_payload_response(payload="cid_30420713", user_id=77)
-    second = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    second.onboarding_state.save(
-        77,
-        contact_id=None,
-        tenant_slug=None,
-        role="parent",
-        correlation_id="replacement-context",
-        ttl=1800,
-    )
-    result = first.handle_role_selection_response(user_id=77, role="parent")
-    assert "Данные персональной ссылки пока не получены" in result.text
-    assert backend.link_calls == []
-
-
-def test_unreadable_saved_context_cannot_use_cached_contact(monkeypatch):
-    import sqlite3
-
-    backend = FakeBackendClient(linked=False)
-    bot = LongPollingBot(FakeMaxClient(), backend_client=backend)
-    bot.handle_contact_payload_response(payload="cid_30420713", user_id=77)
-
-    def fail(user_id):
-        raise sqlite3.OperationalError("database unavailable")
-
-    monkeypatch.setattr(bot.onboarding_state, "get", fail)
-    response = bot.handle_role_selection_response(user_id=77, role="parent")
-    assert "Сейчас не удалось проверить данные ссылки" in response.text
-    assert backend.link_calls == []
-    assert 77 not in bot.pending_contact_ids
-
-
-def test_failed_context_write_does_not_send_link_received_confirmation(monkeypatch):
-    import sqlite3
-
-    backend = FakeBackendClient(linked=False)
-    client = FakeMaxClient()
-    bot = LongPollingBot(client, backend_client=backend)
-
-    def fail(*args, **kwargs):
-        raise sqlite3.OperationalError("database unavailable")
-
-    monkeypatch.setattr(bot.onboarding_state, "save", fail)
-    with pytest.raises(sqlite3.OperationalError):
-        bot.handle_message_created(_message("30420713"))
-    assert client.sent_messages == []
-    assert backend.link_calls == []
-
-
-def test_failed_context_delete_does_not_acknowledge_cancellation(monkeypatch):
-    import sqlite3
-
-    backend = FakeBackendClient(linked=False)
-    client = FakeMaxClient()
-    bot = LongPollingBot(client, backend_client=backend)
-    bot.handle_contact_payload_response(payload="cid_30420713", user_id=1)
-
-    def fail(*args, **kwargs):
-        raise sqlite3.OperationalError("database unavailable")
-
-    monkeypatch.setattr(bot.onboarding_state, "delete", fail)
-    with pytest.raises(sqlite3.OperationalError):
-        bot.handle_message_callback(_callback(CALLBACK_ONBOARDING_CANCEL))
-    assert client.sent_messages == []
-    assert backend.link_calls == []

@@ -125,7 +125,9 @@ async def test_teacher_delivery_batches_and_retries_from_delivery_stage(db_sessi
     assert len(client.messages) == 1
     message = client.messages[0]
     assert message["user_id"] == teachers[0].max_user_id
-    assert message["attachments"][0]["payload"]["buttons"][0][0]["payload"] == "orders_to_issue"
+    [[button]] = message["attachments"][0]["payload"]["buttons"]
+    assert button["type"] == "open_app"
+    assert button["payload"] == "orders_to_issue"
     assert f"{student.display_name} — Союзный 45 — {product.name} × 1" in message["text"]
     assert f"Борис — Вторая площадка — {product.name} × 2" in message["text"]
     assert all(part not in message["text"] for part in ("Склад", "Забрать", "Игорь", "× 4", "× 5"))

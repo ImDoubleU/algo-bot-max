@@ -34,7 +34,9 @@ from app.services.support import (
     bot_event,
     create_ticket,
     lock_user,
+    require_intake,
     require_owner,
+    support_intake_allowed,
 )
 from app.services.support_context import ticket_user_contexts
 
@@ -80,12 +82,16 @@ def public_ticket(
 @router.get("/context")
 async def context(identity: Identity, response: Response):
     response.headers["Cache-Control"] = "private, no-store"
-    return {"inbox_enabled": identity.max_user_id == configured_superadmin_max_user_id()}
+    return {
+        "inbox_enabled": identity.max_user_id == configured_superadmin_max_user_id(),
+        "intake_enabled": support_intake_allowed(identity.max_user_id),
+    }
 
 
 @router.post("/photos", status_code=201)
 async def upload_photo(db: Db, identity: Identity, photo: Annotated[UploadFile, File()]):
     try:
+        require_intake(identity.max_user_id)
         content = await photo.read(MAX_PHOTO_BYTES + 1)
         await lock_user(db, identity.max_user_id)
         saved = await add_photo(db, identity.max_user_id, content)

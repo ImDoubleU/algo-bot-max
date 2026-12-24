@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.bot.keyboards import build_miniapp_url, inline_keyboard_with_main_menu, miniapp_button
+from app.bot.keyboards import build_miniapp_url, miniapp_keyboard
 from app.bot.max_client import MaxApiClient
 from app.core.config import get_settings, is_placeholder
 from app.models.account import MaxAccount, StaffRoleAssignment
@@ -29,7 +29,7 @@ def teacher_delivery_notifications_enabled() -> bool:
 async def teacher_order_recipient(
     db: AsyncSession, order: Order, student: Student
 ) -> MaxAccount | None:
-    teacher_name = (order.teacher_name or student.teacher_name or "").strip()
+    teacher_name = (student.teacher_name or order.teacher_name or "").strip()
     if not teacher_name or not teacher_delivery_notifications_enabled():
         return None
 
@@ -137,7 +137,7 @@ async def deliver_next_teacher_digest(
     lines = {
         str(order.id): _order_line(order, student)
         for order, student in rows
-        if staff_names_match(teacher_name, order.teacher_name or student.teacher_name)
+        if staff_names_match(teacher_name, student.teacher_name or order.teacher_name)
     }
     if not lines or teacher is None:
         digest.processed_at = now
@@ -148,11 +148,7 @@ async def deliver_next_teacher_digest(
     text = title + "\n\n" + "\n\n".join(lines[i] for i in digest.order_ids if i in lines)
     miniapp_url = build_miniapp_url(user_id=teacher.max_user_id, view="orders")
     launch_payload = f"order_{next(iter(lines))}" if len(lines) == 1 else "orders_to_issue"
-    buttons = (
-        [[miniapp_button("Открыть заказы", miniapp_url, payload=launch_payload)]]
-        if miniapp_url else []
-    )
-    attachments = inline_keyboard_with_main_menu(buttons)
+    attachments = miniapp_keyboard("Открыть заказы", miniapp_url, payload=launch_payload)
     digest.attempts += 1
     try:
         if len(text) > MAX_TEXT_LENGTH:

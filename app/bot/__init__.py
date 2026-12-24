@@ -6,9 +6,9 @@ from app.bot.max_long_polling import (
     LongPollingBot,
     MaxApiClient,
     MaxApiError,
-    PendingContact,
     main,
 )
+from app.bot.models import PendingContact
 
 __all__ = [
     "AccessBackendClient",

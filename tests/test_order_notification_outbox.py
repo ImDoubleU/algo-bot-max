@@ -52,6 +52,8 @@ async def test_order_notification_is_durable_and_a_failed_attempt_retries(db_ses
 
 
 async def test_staff_get_compact_new_order_and_family_keeps_its_notice(db_session, monkeypatch):
+    monkeypatch.setenv("MAX_BOT_USERNAME", "test_shop_bot")
+    monkeypatch.setenv("MAX_MINIAPP_URL", "https://example.test/miniapp")
     monkeypatch.setattr(max_notifications, "order_notifications_enabled", lambda: True)
     student = await seed_linked_student(db_session)
     director = await digital_issuer(db_session, student)
@@ -73,6 +75,9 @@ async def test_staff_get_compact_new_order_and_family_keeps_its_notice(db_sessio
     messages = {
         call.kwargs["user_id"]: call.kwargs["text"] for call in client.send_message.call_args_list
     }
+    for call in client.send_message.call_args_list:
+        [[button]] = call.kwargs["attachments"][0]["payload"]["buttons"]
+        assert button["type"] == "open_app" and button["payload"] == f"order_{created.order.id}"
     assert messages[director.max_user_id] == (
         f"Новый заказ №{created.order.public_number}\n\n"
         "Заказал (родитель): Васильева Елена, ученик — Васильева Алиса\n"

@@ -31,7 +31,8 @@ async def drain(c, client, now=None):
     raise AssertionError("Unbounded notification queue")
 
 
-async def test_opened_notifies_each_connected_student_and_parent_once(context):
+async def test_opened_notifies_each_connected_student_and_parent_once(context, monkeypatch):
+    monkeypatch.setattr("app.services.collection_notifications.build_miniapp_url", lambda: "")
     c = context
     client = FakeClient()
     await drain(c, client)
@@ -41,6 +42,7 @@ async def test_opened_notifies_each_connected_student_and_parent_once(context):
         *(a.max_user_id for a in c["accounts"][:3]),
     }
     assert len(ids) == 4  # One parent with three children receives one message.
+    assert all(not m["attachments"] for m in client.messages)
     assert all("200 AC" in m["text"] and "Магазин" in m["text"] for m in client.messages)
     await drain(c, client)
     assert len(client.messages) == 4

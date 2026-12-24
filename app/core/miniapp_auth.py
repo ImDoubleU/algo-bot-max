@@ -98,7 +98,7 @@ def verify_miniapp_token(
 
     current_time = int(time.time() if now is None else now)
     if expires_at < current_time:
-        raise MiniAppAuthError("Ссылка устарела. Откройте личный кабинет из меню бота")
+        raise MiniAppAuthError("Ссылка устарела. Заново откройте мини-приложение в MAX.")
 
     return MiniAppIdentity(
         max_user_id=max_user_id,

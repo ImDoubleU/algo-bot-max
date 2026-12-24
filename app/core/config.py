@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     app_timezone: str = Field(default="Europe/Moscow", alias="APP_TIMEZONE")
     api_v1_prefix: str = "/api/v1"
     group_collections_enabled: bool = Field(default=False, alias="GROUP_COLLECTIONS_ENABLED")
+    support_intake_open: bool = Field(default=False, alias="SUPPORT_INTAKE_OPEN")
     arcade_pilot_enabled: bool = Field(default=False, alias="ARCADE_PILOT_ENABLED")
     arcade_pilot_max_ids: list[int] = Field(default_factory=list, alias="ARCADE_PILOT_MAX_IDS")
     arcade_pilot_db_path: str = Field(
@@ -239,8 +240,7 @@ class Settings(BaseSettings):
             warnings.append("APP_SECRET_KEY still uses a placeholder value")
         if is_placeholder(self.max_backend_api_base):
             warnings.append(
-                "MAX_BACKEND_API_BASE is empty: bot can show help/status, but profile, "
-                "catalog, orders and staff actions are unavailable"
+                "MAX_BACKEND_API_BASE is empty: account linking and revocation are unavailable"
             )
         if is_placeholder(self.max_miniapp_url):
             warnings.append("MAX_MINIAPP_URL is empty: miniapp link buttons will be disabled")

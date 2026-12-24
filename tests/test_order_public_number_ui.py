@@ -56,6 +56,9 @@ def test_order_numbers_are_city_specific_but_actions_use_uuids(feedback_browser,
     assert labels.all_text_contents() == ["Заказ №10110000"]
     search.fill("№1010018")
     assert labels.all_text_contents() == ["Заказ №1010018"]
+    search.fill("№ 101 0017")
+    assert labels.all_text_contents() == ["Заказ №1010017"]
+    search.fill("№1010018")
     page.locator('#ordersTable [data-open-order="uuid-nn"]').first.click()
     assert page.locator("#orderDialogTitle").inner_text() == "Заказ №1010018"
     assert page.locator("#orderDialog").get_attribute("data-order-id") == "uuid-nn"

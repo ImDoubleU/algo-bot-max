@@ -12,7 +12,7 @@ from PIL import Image
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot.keyboards import build_miniapp_url, callback_button, inline_keyboard, miniapp_button
+from app.bot.keyboards import build_miniapp_url, miniapp_keyboard
 from app.bot.max_client import MaxApiClient
 from app.core.config import get_settings, is_placeholder
 from app.models.support import (
@@ -35,6 +35,20 @@ from app.services.support_conversation import conversation_event
 logger = logging.getLogger(__name__)
 ROLE_LABELS = {"parent": "Родитель", "student": "Ученик", "staff": "Сотрудник"}
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
+SUPPORT_CLOSED_TEXT = (
+    "Приём обращений временно закрыт. Обратитесь к администратору своей школы."
+)
+
+
+def support_intake_allowed(max_user_id: int) -> bool:
+    return get_settings().support_intake_open or (
+        max_user_id is not None and max_user_id == configured_superadmin_max_user_id()
+    )
+
+
+def require_intake(max_user_id: int) -> None:
+    if not support_intake_allowed(max_user_id):
+        raise HTTPException(403, SUPPORT_CLOSED_TEXT)
 
 
 def require_owner(max_user_id: int) -> None:
@@ -75,6 +89,7 @@ async def create_ticket(
     db: AsyncSession, max_user_id: int, payload: SupportCreate,
     *, tenant_slug: str | None, source: str,
 ) -> SupportTicket:
+    require_intake(max_user_id)
     await lock_user(db, max_user_id)
     existing = await db.scalar(select(SupportTicket).where(
         SupportTicket.request_id == payload.request_id
@@ -148,6 +163,9 @@ def draft_response(draft: SupportDraft | None) -> dict:
 
 
 async def bot_event(db: AsyncSession, identity, payload) -> dict:
+    # Old MAX buttons and active conversations survive a change in intake policy.
+    if not get_settings().support_intake_open:
+        return {"active": False, "text": SUPPORT_CLOSED_TEXT}
     await lock_user(db, identity.max_user_id)
     if payload.action == "exit":
         return await conversation_event(db, identity, payload)
@@ -289,13 +307,7 @@ async def deliver_next_reply(db: AsyncSession, client: MaxApiClient) -> bool:
     reply.attempted_at = now
     try:
         await asyncio.to_thread(client.send_message, user_id=ticket.max_user_id,
-                                text=f"Ответ по заявке №{ticket.id}\n\n{reply.message}\n\n"
-                                "Чтобы дополнить обращение, нажмите кнопку ниже "
-                                "и отправьте сообщение сюда.",
-                                attachments=inline_keyboard([[callback_button(
-                                    f"Ответить по обращению №{ticket.id}",
-                                    f"support:reply:{ticket.id}",
-                                )]]))
+                                text=f"Ответ по заявке №{ticket.id}\n\n{reply.message}")
     except Exception:
         reply.status = "retry"
         logger.warning("Support reply delivery failed for reply %s", reply.id)
@@ -308,8 +320,8 @@ async def deliver_next_reply(db: AsyncSession, client: MaxApiClient) -> bool:
         ).limit(1))
         if ticket.status not in {"resolved", "new"} and not newer_message:
             ticket.status = "waiting"
-        if not await db.get(SupportDraft, ticket.max_user_id):
-            conversation = await db.get(SupportConversation, ticket.max_user_id)
+        if get_settings().support_intake_open and not await db.get(SupportDraft, user_id):
+            conversation = await db.get(SupportConversation, user_id)
             if conversation:
                 conversation.paused = False
                 conversation.ticket_id = None
@@ -340,9 +352,7 @@ async def notify_next_message(db: AsyncSession, client: MaxApiClient, owner_id: 
             text=f"Ответ пользователя по обращению №{ticket.id}\n"
                  f"{ticket.first_name} {ticket.last_name}\n\n{message.message[:1500]}\n"
                  f"Фотографий: {len(message.photo_ids)}",
-            attachments=inline_keyboard([[miniapp_button(
-                "Открыть тикеты", build_miniapp_url(view="help"),
-            )]]),
+            attachments=miniapp_keyboard("Открыть тикеты", build_miniapp_url(view="help")),
         )
         message.notified_at = now
     except Exception:
@@ -388,10 +398,10 @@ async def notification_loop() -> None:
                         f"MAX ID: {ticket.max_user_id}\n\n{ticket.message[:1500]}\n\n"
                         "Тикеты: миниприложение → Помощь."
                     )
-                    button = miniapp_button("Открыть тикеты", build_miniapp_url(view="help"))
+                    attachments = miniapp_keyboard("Открыть тикеты", build_miniapp_url(view="help"))
                     try:
                         await asyncio.to_thread(client.send_message, user_id=owner_id,
-                                                text=text, attachments=inline_keyboard([[button]]))
+                                                text=text, attachments=attachments)
                         ticket.notified_at = now
                     except Exception:
                         logger.warning("Support notification failed for ticket %s", ticket.id)

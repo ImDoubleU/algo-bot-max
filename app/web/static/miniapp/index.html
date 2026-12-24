@@ -7,8 +7,10 @@
     <meta name="theme-color" content="#171326" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%235a2078'/%3E%3Ctext x='32' y='45' text-anchor='middle' font-family='Arial' font-size='42' font-weight='700' fill='white'%3EA%3C/text%3E%3C/svg%3E" />
     <title>Алгоритмика MAX</title>
-    <link rel="stylesheet" href="/miniapp/static/styles.css?v=20261219.2" />
-    <link rel="stylesheet" href="/miniapp/static/feedback-preview.css?v=20261208.2" />
+    <link rel="stylesheet" href="/miniapp/static/styles.css?v=20261223.2" />
+    <link rel="stylesheet" href="/miniapp/static/student-profile.css?v=20261223.5" />
+    <link rel="stylesheet" href="/miniapp/static/feedback-preview.css?v=20261223.3" />
+    <link rel="stylesheet" href="/miniapp/static/feedback-schedule.css?v=20261223.2" />
     <link rel="stylesheet" href="/miniapp/static/support.css?v=0.92.1" />
     <link rel="stylesheet" href="/miniapp/static/pizza.css?v=0.92.1" />
     <link rel="stylesheet" href="/miniapp/static/audit.css?v=20261208.1" />
@@ -35,7 +37,7 @@
         <div class="access-gate-actions">
           <button id="retryAccessButton" type="button" class="secondary-action access-gate-retry">Проверить доступ</button>
           <a class="primary-action access-gate-action" href="https://max.ru/id525601030904_3_bot">Открыть бота</a>
-          <button type="button" class="secondary-action access-gate-support" data-support-open><i data-lucide="circle-help" aria-hidden="true"></i><span>Сообщить о проблеме</span></button>
+          <button type="button" class="secondary-action access-gate-support" data-support-open hidden><i data-lucide="circle-help" aria-hidden="true"></i><span>Сообщить о проблеме</span></button>
         </div>
         <p id="accessAttempt" hidden></p>
       </section>
@@ -383,7 +385,7 @@
               <div class="toolbar orders-search-toolbar">
                 <label class="search-field">
                   <i data-lucide="search"></i>
-                  <input id="orderSearch" type="search" placeholder="Ученик, заказ, товар" />
+                  <input id="orderSearch" type="search" placeholder="Номер заказа, ученик или товар" />
                   <button id="clearOrderSearch" class="search-clear" type="button" title="Очистить поиск" aria-label="Очистить поиск" hidden><i data-lucide="x"></i></button>
                 </label>
               </div>
@@ -821,7 +823,7 @@
 
             <div class="support-tabs" role="tablist" aria-label="Помощь">
               <button type="button" class="support-tab is-active" role="tab" aria-selected="true" data-support-tab="faq">Справка</button>
-              <button type="button" class="primary-action" data-support-open>Сообщить о проблеме</button>
+              <button type="button" class="primary-action" data-support-open hidden>Сообщить о проблеме</button>
               <button id="supportInboxTab" type="button" class="support-tab" role="tab" aria-selected="false" data-support-tab="inbox" hidden>Тикеты <span id="supportNewCount" hidden></span></button>
             </div>
             <section id="supportInbox" hidden>
@@ -1311,23 +1313,24 @@
     <aside id="staffIntroGuide" class="staff-intro-guide" aria-label="Обучение по кабинету" hidden></aside>
     <script src="https://st.max.ru/js/max-web-app.js"></script>
     <script src="/miniapp/static/assets/lucide.min.js?v=0.45.0"></script>
-    <script src="/miniapp/static/app-core.js?rev=20261219.2"></script>
-    <script src="/miniapp/static/app-shell.js?rev=20261208.1"></script>
-    <script src="/miniapp/static/app-store.js?v=20261219.2"></script>
-    <script src="/miniapp/static/app-admin.js?v=20261219.2"></script>
+    <script src="/miniapp/static/app-core.js?rev=20261223.4"></script>
+    <script src="/miniapp/static/app-shell.js?rev=20261223.4"></script>
+    <script src="/miniapp/static/app-store.js?v=20261223.4"></script>
+    <script src="/miniapp/static/app-admin.js?v=20261223.5"></script>
     <script src="/miniapp/static/app-connections-export.js?v=0.92.6"></script>
     <script src="/miniapp/static/app-audit.js?v=20261219.2"></script>
     <script src="/miniapp/static/app-communications.js?v=0.92.1"></script>
-    <script src="/miniapp/static/app-bank.js?v=20261208.1"></script>
-    <script src="/miniapp/static/app-help-media-catalog.js?v=0.92.17" data-local-help></script>
-    <script src="/miniapp/static/app-help-guides.js?v=0.92.17"></script>
-    <script src="/miniapp/static/app-help.js?v=20261219.1" data-local-help></script>
-    <script src="/miniapp/static/app-feedback-model.js?v=20261208.2"></script>
-    <script src="/miniapp/static/app-feedback.js?v=20261208.2"></script>
-    <script src="/miniapp/static/app-support.js?v=0.92.7"></script>
+    <script src="/miniapp/static/app-bank.js?v=20261223.5"></script>
+    <script src="/miniapp/static/app-help-media-catalog.js?v=20261222.3" data-local-help></script>
+    <script src="/miniapp/static/app-help-guides.js?v=20261222.3"></script>
+    <script src="/miniapp/static/app-help.js?v=20261223.5" data-local-help></script>
+    <script src="/miniapp/static/app-feedback-model.js?v=20261222.3"></script>
+    <script src="/miniapp/static/app-feedback-views.js?v=20261223.2"></script>
+    <script src="/miniapp/static/app-feedback.js?v=20261223.2"></script>
+    <script src="/miniapp/static/app-support.js?v=20261223.1"></script>
     <script src="/miniapp/static/app-pizza.js?v=20261208.1"></script>
     <script src="/miniapp/static/app-city-settings.js?v=0.92.27"></script>
     <script src="/miniapp/static/app-staff-intro.js?v=20261212.1"></script>
-    <script src="/miniapp/static/app.js?v=20261219.2"></script>
+    <script src="/miniapp/static/app.js?v=20261223.4"></script>
   </body>
 </html>

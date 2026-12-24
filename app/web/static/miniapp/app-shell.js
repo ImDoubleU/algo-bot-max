@@ -15,7 +15,7 @@ async function loadSession() {
   if (!apiContext.maxUserId) {
     state.hasAccess = false;
     state.accessReason = "launch_missing";
-    state.accessMessage = "MAX не передал данные входа. Закройте эту страницу и откройте личный кабинет кнопкой в меню бота.";
+    state.accessMessage = "MAX не передал данные входа. Закройте эту страницу и заново откройте мини-приложение в MAX.";
     recordLaunchStage(window.WebApp ? "launch_data_missing" : "max_sdk_missing", started);
     return;
   }
@@ -116,8 +116,6 @@ function normalizeRegistryStudent(item) {
     firstName: item.first_name || "",
     lastName: item.last_name || "",
     birthDate: item.birth_date || "",
-    crmDealId: item.crm_deal_id || "",
-    crmUuid: item.crm_uuid || "",
     group: item.group_name || "",
     course: item.course_name || "",
     venue: item.venue_name || "",
@@ -163,8 +161,6 @@ function demoAdminStudentRegistry() {
       first_name: student.name.split(" ").slice(1).join(" ") || student.name,
       last_name: student.name.split(" ")[0] || "",
       birth_date: student.birthDate || null,
-      crm_deal_id: null,
-      crm_uuid: null,
       group_name: student.group || null,
       course_name: student.course || null,
       venue_name: student.venue || null,
@@ -176,9 +172,11 @@ function demoAdminStudentRegistry() {
       updated_at: student.updatedAt || now,
       status_updated_at: student.statusUpdatedAt || now,
       departed_at: student.departedAt || null,
-      parent_contact_ids: student.parentContactIds || [],
+      parent_contact_ids: student.parentContactIds || (student.contact ? [student.contact] : []),
       parent_names: student.parentNames || [],
-      parent_max_user_ids: student.parentMaxUserIds || [],
+      parent_max_user_ids: student.parentMaxUserIds || accessLinks.filter(link =>
+        link.studentId === student.id && link.role === "parent" && link.status === "active"
+      ).map(link => link.maxUserId),
       student_max_user_ids: [],
       student_max_names: [],
       history: [
@@ -196,6 +194,11 @@ function demoAdminStudentRegistry() {
 }
 
 function applyAdminStudentRegistry(result) {
+  state.studentOptions = {
+    course: result?.course_names || [],
+    venue: result?.venue_names || [],
+    restricted: Boolean(result?.venue_scope_restricted),
+  };
   state.adminStudents = Array.isArray(result?.students)
     ? result.students.map(normalizeRegistryStudent)
     : [];
@@ -465,6 +468,7 @@ async function switchTenant(tenantSlug) {
   state.loadedCartStudentIds = new Set();
   state.cartVersions = new Map();
   state.adminStudents = [];
+  state.studentOptions = null;
   state.adminStudentsLoaded = false;
   state.adminStudentsError = "";
   state.studentLedgerById = new Map();

@@ -12,7 +12,11 @@ from app.models.enums import StaffRole, StudentAccessRole, StudentAccessStatus, 
 from app.models.student import Student, StudentAccessLink, StudentHistoryEvent, Wallet
 from app.models.tenant import City, Partner, Tenant, Venue
 from app.schemas.miniapp import MiniAppStudentBulkChanges, MiniAppStudentBulkUpdate
-from app.services.miniapp import MiniAppStoreError, update_miniapp_students_bulk
+from app.services.miniapp import (
+    MiniAppStoreError,
+    list_miniapp_student_registry,
+    update_miniapp_students_bulk,
+)
 
 
 @pytest.fixture
@@ -40,7 +44,8 @@ async def registry():
         await db.flush()
         db.add(StaffVenueScope(assignment_id=director_role.id, venue_id=hall.id))
         first = Student(tenant_id=school.id, student_access_code="one", lms_student_id="LMS-1",
-                        first_name="Алиса", teacher_name="Старый преподаватель", group_name="Группа 1",
+                        first_name="Алиса", teacher_name="Старый преподаватель",
+                        group_name="Группа 1",
                         venue_id=hall.id, venue_name=hall.name, course_name="Python")
         second = Student(tenant_id=school.id, student_access_code="two", first_name="Иван",
                          teacher_name="Старый преподаватель", group_name="Группа 2",
@@ -68,7 +73,8 @@ async def update(db, max_user_id, ids, **changes):
 async def test_bulk_changes_and_audit_keep_identifiers_links_and_balances(registry):
     db, first, second = registry
     before_link = await db.scalar(select(StudentAccessLink))
-    result = await update(db, 1, [first.id, second.id, first.id], teacher_name="Новый преподаватель",
+    result = await update(db, 1, [first.id, second.id, first.id],
+                          teacher_name="Новый преподаватель",
                           course_name="Основы программирования")
     assert (result.updated, result.unchanged) == (2, 0)
     assert first.teacher_name == second.teacher_name == "Новый преподаватель"
@@ -92,6 +98,23 @@ async def test_bulk_changes_and_audit_keep_identifiers_links_and_balances(regist
     retry = await update(db, 1, [first.id, second.id], teacher_name="Новый преподаватель")
     assert (retry.updated, retry.unchanged) == (0, 2)
     assert len((await db.scalars(select(AuditLog))).all()) == 2
+
+
+async def test_scoped_venue_dropdown_uses_current_name_and_original_id(registry):
+    db, first, _ = registry
+    hall = await db.get(Venue, first.venue_id)
+    hall.name = "Новый зал"
+    await db.commit()
+    options = await list_miniapp_student_registry(db, max_user_id=2, tenant_slug="nn")
+    assert options.venue_scope_restricted
+    assert options.venue_names == ["Новый зал"]
+    assert options.students[0].venue_name == "Новый зал"
+    await update(db, 2, [first.id], venue_name="Новый зал")
+    assert first.venue_id == hall.id
+    assert first.venue_name == "Новый зал"
+    assert len((await db.scalars(select(Venue))).all()) == 2
+    teacher = await list_miniapp_student_registry(db, max_user_id=3, tenant_slug="nn")
+    assert not teacher.venue_names and not teacher.course_names
 
 
 async def test_bulk_rejects_entire_selection_outside_permissions(registry):

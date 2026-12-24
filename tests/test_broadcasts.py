@@ -1,7 +1,10 @@
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.db.base  # noqa: F401
+from app.bot.max_client import SimulationMaxClient
 from app.models.account import MaxAccount, StaffRoleAssignment
 from app.models.base import Base
 from app.models.enums import (
@@ -14,6 +17,7 @@ from app.models.enums import (
 from app.models.student import Student, StudentAccessLink, Wallet
 from app.models.tenant import City, Partner, Tenant, Venue
 from app.schemas.broadcasts import BroadcastAudienceRequest
+from app.services import broadcasts
 from app.services.broadcasts import (
     get_broadcast_target_options,
     preview_school_broadcast,
@@ -31,7 +35,7 @@ async def db_session():
     await engine.dispose()
 
 
-async def test_broadcast_preview_scopes_and_deduplicates_recipients(db_session) -> None:
+async def seed_broadcast_audience(db_session):
     city = City(slug="city-a", name="Город")
     partner = Partner(slug="partner-a", name="Партнёр")
     db_session.add_all([city, partner])
@@ -115,6 +119,36 @@ async def test_broadcast_preview_scopes_and_deduplicates_recipients(db_session) 
         ]
     )
     await db_session.commit()
+    return admin, tenant
+
+
+async def test_broadcast_only_links_to_miniapp_and_preserves_image(db_session, monkeypatch):
+    admin, tenant = await seed_broadcast_audience(db_session)
+    client = SimulationMaxClient()
+    monkeypatch.setenv("MAX_BOT_USERNAME", "test_shop_bot")
+    monkeypatch.setenv("MAX_MINIAPP_URL", "https://example.test/miniapp")
+    monkeypatch.setattr(broadcasts, "get_settings", lambda: Mock(max_bot_token="test_bot_token"))
+    monkeypatch.setattr(broadcasts, "MaxApiClient", Mock(return_value=client))
+    monkeypatch.setattr(broadcasts, "schedule_staff_notification", AsyncMock())
+    report = await broadcasts.send_school_broadcast(
+        db_session,
+        payload=BroadcastAudienceRequest(
+            max_user_id=admin.max_user_id, tenant_slug=tenant.slug, recipient_category="all",
+        ),
+        title="Новость", message="До встречи!", image_url="https://example.test/news.jpg",
+        default_tenant_slug=tenant.slug,
+    )
+    assert report.delivered_count == len(client.sent_messages) == 2
+    for message in client.sent_messages:
+        assert message["text"] == "Новость\n\nДо встречи!"
+        image, keyboard = message["attachments"]
+        assert image == {"type": "image", "payload": {"url": "https://example.test/news.jpg"}}
+        [[button]] = keyboard["payload"]["buttons"]
+        assert button["type"] == "open_app" and button["web_app"] == "test_shop_bot"
+
+
+async def test_broadcast_preview_scopes_and_deduplicates_recipients(db_session) -> None:
+    admin, tenant = await seed_broadcast_audience(db_session)
 
     preview = await preview_school_broadcast(
         db_session,

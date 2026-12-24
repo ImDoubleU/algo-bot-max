@@ -125,6 +125,9 @@ class MiniAppAdminStudentRead(BaseModel):
 class MiniAppStudentRegistryRead(BaseModel):
     tenant_slug: str
     students: list[MiniAppAdminStudentRead] = Field(default_factory=list)
+    course_names: list[str] = Field(default_factory=list)
+    venue_names: list[str] = Field(default_factory=list)
+    venue_scope_restricted: bool = False
 
 
 class MiniAppConnectionExportStudentRead(BaseModel):
@@ -175,6 +178,11 @@ class MiniAppStudentCreate(BaseModel):
     initial_balance: int = Field(default=0, ge=0, le=10_000_000)
 
 
+class MiniAppParentContactChange(BaseModel):
+    previous_id: str | None = Field(default=None, min_length=1, max_length=120)
+    contact_id: str = Field(min_length=1, max_length=120)
+
+
 class MiniAppStudentUpdate(BaseModel):
     max_user_id: int = Field(gt=0)
     tenant_slug: str | None = None
@@ -189,6 +197,7 @@ class MiniAppStudentUpdate(BaseModel):
     venue_name: str | None = Field(default=None, max_length=160)
     teacher_name: str | None = Field(default=None, max_length=160)
     status: StudentStatus
+    parent_contact_changes: list[MiniAppParentContactChange] = Field(default_factory=list)
 
 
 MAX_BULK_STUDENT_EDITS = 5000

@@ -90,6 +90,7 @@ def test_access_screen_mobile_guidance_and_retry(binding_browser, scenario):
         assert page.get_by_role("button", name="Повторить", exact=True).is_visible()
     else:
         assert "Откройте кабинет через MAX" in text
+        assert "мини-приложение" in text and "меню бота" not in text
     page.locator("#retryAccessButton").click()
     page.wait_for_function("!document.querySelector('#retryAccessButton').disabled")
     assert len(attempts) == (0 if scenario == "missing" else 2)

@@ -147,9 +147,16 @@ function studentInvitationData(studentId) {
   return state.teacherInvitations.get(studentId)?.data || state.studentInvitations.get(studentId)?.data;
 }
 
+function invitationProfileStudent(studentId) {
+  if (!hasStudentQrCapabilities() || state.view !== "wallet" ||
+      state.studentProfileId !== studentId) return null;
+  return state.adminStudents.find(item => item.id === studentId && item.status === "active");
+}
+
 function openParentInvitationPreview(studentId) {
   if (!hasStudentQrCapabilities()) return;
-  const student = studentsForStudentQrCapabilities().find((item) => item.id === studentId);
+  const student = invitationProfileStudent(studentId) ||
+    studentsForStudentQrCapabilities().find((item) => item.id === studentId);
   const invitation = state.teacherInvitations.get(studentId)?.data;
   const dialog = qs("#parentInvitationDialog");
   if (!student || !invitation || invitation.parent_connected !== false || !dialog) return;
@@ -178,7 +185,10 @@ function closeParentInvitationPreview() {
   state.parentInvitationStudentId = "";
   qs("#parentInvitationLinks").replaceChildren();
   syncDialogBodyClass();
-  qs(`[data-open-parent-invitation="${CSS.escape(studentId)}"]`)?.focus();
+  const trigger = invitationProfileStudent(studentId)
+    ? qs('[data-profile-invitation="parent"]')
+    : qs(`[data-open-parent-invitation="${CSS.escape(studentId)}"]`);
+  trigger?.focus({ preventScroll:true });
 }
 
 async function copyParentInvitationLink(studentId, index, button) {
@@ -210,7 +220,7 @@ async function copyStudentInvitationLink(studentId) {
 }
 
 function openStudentQrPreview(studentId) {
-  const student = students.find((item) => item.id === studentId);
+  const student = invitationProfileStudent(studentId) || students.find((item) => item.id === studentId);
   const invitation = studentInvitationData(studentId);
   const dialog = qs("#studentQrDialog");
   if (!student || !invitation || !dialog) return;
@@ -245,6 +255,7 @@ function closeStudentQrPreview() {
   const dialog = qs("#studentQrDialog");
   if (!dialog || dialog.hidden) return;
   dialog.hidden = true;
+  const fromProfile = invitationProfileStudent(state.qrPreviewStudentId);
   state.qrPreviewStudentId = "";
   qs("#saveStudentQrPreviewButton").dataset.saveStudentQr = "";
   qs("#openStudentQrFileButton").dataset.openStudentQrFile = "";
@@ -260,10 +271,11 @@ function closeStudentQrPreview() {
   }
   state.qrBrightnessRequested = false;
   syncDialogBodyClass();
+  if (fromProfile) qs('[data-profile-invitation="student"]')?.focus({ preventScroll:true });
 }
 
 function studentQrDownload(studentId) {
-  const student = students.find((item) => item.id === studentId);
+  const student = invitationProfileStudent(studentId) || students.find((item) => item.id === studentId);
   const invitation = studentInvitationData(studentId);
   if (!student || !invitation) return null;
   const safeId = String(student.id || "student").replace(/[^a-z0-9_-]/gi, "").slice(0, 24);
@@ -1207,12 +1219,26 @@ function orderMatchesNamedFilter(order, filter) {
 
 function orderMatchesSearch(order, query) {
   if (!query) return true;
-  if (/^\d+$/.test(query)) {
+  const compactQuery = query.replace(/\s+/g, "");
+  const numericValues = [
+    order.id,
+    order.publicNumber,
+    order.sequenceNumber,
+    order.orderNumber,
+  ].filter((value) => value !== undefined && value !== null && value !== "");
+  if (/^\d+$/.test(compactQuery)) {
     // An ordinal like 1 must not match every order whose city code begins with 1.
-    return String(order.id) === query || Number(order.sequenceNumber || order.id) === Number(query);
+    return numericValues.some((value) => {
+      const normalizedValue = String(value).replace(/\s+/g, "");
+      if (normalizedValue === compactQuery) return true;
+      return normalizedValue.length <= 4 && Number(normalizedValue) === Number(compactQuery);
+    });
   }
   return [
     order.id,
+    order.publicNumber,
+    order.sequenceNumber,
+    order.orderNumber,
     order.backendId,
     order.student,
     order.schoolName,
@@ -1260,8 +1286,10 @@ function filteredOrders() {
   const sourceOrders = fulfillmentStage
     ? [...fulfillmentSnapshotOrdersForStage(fulfillmentStage), ...otherCityOrdersForStage(fulfillmentStage)]
     : ordersForCurrentRole();
+  const searchAcrossStatuses = Boolean(query) && !fulfillmentStage;
   return sourceOrders.filter((order) =>
-    (fulfillmentStage || orderMatchesStatusFilter(order)) && orderMatchesSearch(order, query),
+    (fulfillmentStage || searchAcrossStatuses || orderMatchesStatusFilter(order)) &&
+      orderMatchesSearch(order, query),
   ).sort((left, right) => (Date.parse(orderHistoryDate(right)) || 0) -
     (Date.parse(orderHistoryDate(left)) || 0));
 }

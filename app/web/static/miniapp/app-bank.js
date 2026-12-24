@@ -813,6 +813,13 @@ function renderBankView() {
   refreshIcons();
 }
 
+function studentBankTotalMarkup(studentId, balance) {
+  const bank = state.studentBankById.get(studentId);
+  if (!bank?.bankBalance || state.studentBankErrors.has(studentId) ||
+      state.studentBankLoading.has(studentId)) return "";
+  return `Всего со вкладом <b>${(balance + bank.bankBalance).toLocaleString("ru-RU")} AC</b>`;
+}
+
 function studentBankCardMarkup(studentId) {
   const normalizedId = String(studentId || "");
   if (state.studentBankLoading.has(normalizedId)) {
@@ -828,16 +835,38 @@ function studentBankCardMarkup(studentId) {
     `;
   }
   if (!state.studentBankById.has(normalizedId)) {
-    return '<div class="student-ledger-state">Данные загрузятся после открытия карточки.</div>';
+    return '<div class="student-ledger-state">Загружаем вклад…</div>';
   }
   const summary = state.studentBankById.get(normalizedId);
-  const active = summary.deposit?.status === "active";
-  return `
-    ${bankBalanceMarkup(summary, true)}
-    ${active
-      ? bankDepositDetailsMarkup(summary, true)
-      : `<div class="bank-readonly-message"><i data-lucide="landmark"></i><span>${summary.deposit ? BANK_DEPOSIT_STATUS[summary.deposit.status] || "Вклад закрыт" : "Вклад не открыт"}</span></div>`}
-  `;
+  const deposit = summary.deposit;
+  const active = deposit?.status === "active";
+  const header = `<div class="sp-bank-head">
+    <h4><i data-lucide="landmark"></i>В банке</h4>
+    ${active ? `<span>${bankRateLabel(summary.annualRateBps)} годовых</span>` : ""}
+  </div>
+  <strong class="sp-money">${summary.bankBalance.toLocaleString("ru-RU")} <small>AC</small></strong>`;
+  if (!active) {
+    const status = deposit ? BANK_DEPOSIT_STATUS[deposit.status] || "Вклад закрыт" : "Вклад не открыт";
+    return `${header}<p class="sp-no-deposit">${escapeHtml(status)}</p>`;
+  }
+  const duration = Math.max(1, (Date.parse(deposit.maturityOn) - Date.parse(deposit.openedOn)) / 86400000);
+  const remaining = Math.max(0, deposit.daysRemaining);
+  const progress = Math.round(Math.max(0, 1 - remaining / duration) * 100) || 0;
+  return `${header}
+    <div class="sp-bank-amounts">
+      <span>Внесено <b>${deposit.principalAmount.toLocaleString("ru-RU")} AC</b></span>
+      <span>Проценты <b>+${deposit.capitalizedInterest.toLocaleString("ru-RU")} AC</b></span>
+    </div>
+    <div class="sp-bank-term">
+      <div role="progressbar" aria-label="Срок вклада" aria-valuenow="${progress}">
+        <span style="width:${progress}%"></span>
+      </div>
+      <div class="sp-bank-dates">
+        <time title="Открытие вклада">${escapeHtml(bankDateLabel(deposit.openedOn))}</time>
+        <strong>${remaining ? `Ещё ${remaining} дн.` : "Сегодня"}</strong>
+        <time title="Завершение вклада">${escapeHtml(bankDateLabel(deposit.maturityOn))}</time>
+      </div>
+    </div>`;
 }
 
 function renderStudentBankPanel(studentId) {
@@ -846,6 +875,9 @@ function renderStudentBankPanel(studentId) {
   );
   if (!panel) return;
   panel.innerHTML = studentBankCardMarkup(studentId);
+  const student = state.adminStudents.find(item => item.id === studentId);
+  const total = panel.closest(".sp-account-grid")?.querySelector("[data-wallet-total]");
+  if (student && total) total.innerHTML = studentBankTotalMarkup(studentId, student.balance);
   refreshIcons();
 }
 

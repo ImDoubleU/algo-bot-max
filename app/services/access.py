@@ -604,6 +604,24 @@ async def create_contact_access_links(
         student_id=students[0].id,
         role=StudentAccessRole.PARENT,
     )
+    # An administrator may have corrected the contact while the link was opening.
+    # Lock siblings in a stable order, then recheck the association after waiting.
+    student_ids = {student.id for student in students}
+    await db.execute(
+        select(Student.id).where(Student.id.in_(student_ids)).order_by(Student.id).with_for_update()
+    )
+    linked_ids = await db.scalars(
+        select(ContactStudentLink.student_id).where(
+            ContactStudentLink.tenant_id == contact.tenant_id,
+            ContactStudentLink.contact_id == contact.id,
+            ContactStudentLink.student_id.in_(student_ids),
+        )
+    )
+    if set(linked_ids) != student_ids:
+        raise AccessServiceError(
+            "Данные семьи изменились. Откройте актуальную ссылку школы.",
+            code="contact_has_no_students",
+        )
     links: list[StudentAccessLink] = []
     created = 0
     reactivated = 0

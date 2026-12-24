@@ -6,6 +6,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, status
 
+from app.bot.max_client import BOT_EVENTS
 from app.bot.max_webhook import WebhookQueueFull, get_webhook_runtime
 from app.core.config import get_settings, is_placeholder
 
@@ -36,6 +37,10 @@ def receive_max_webhook(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="update_type is required",
         )
+    # Older subscriptions may still send private messages and button clicks.
+    # Acknowledge them without persisting their contents in the worker queue.
+    if update["update_type"] not in BOT_EVENTS:
+        return {"ok": True}
     try:
         get_webhook_runtime().submit(update)
     except (WebhookQueueFull, sqlite3.Error, OSError) as exc:

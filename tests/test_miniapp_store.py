@@ -43,6 +43,7 @@ from app.models.store import (
     WarehouseTenantLink,
 )
 from app.models.student import AstrocoinLedgerEntry, Student, StudentAccessLink, Wallet
+from app.models.teaching import Course
 from app.models.tenant import City, Tenant, Venue
 from app.schemas.access import AccessLinkCreate
 from app.schemas.miniapp import (
@@ -231,6 +232,49 @@ async def test_admin_can_update_complete_student_profile(db_session) -> None:
         "lms_student_id",
         "status",
     }
+
+
+async def test_profile_lists_unused_options_and_preserves_hidden_crm_keys(db_session) -> None:
+    student = await seed_linked_student(db_session)
+    account = await grant_store_admin(db_session, tenant_id=student.tenant_id)
+    tenant = await db_session.get(Tenant, student.tenant_id)
+    other, _ = await seed_second_city_student(db_session, source_tenant=tenant, account=account)
+    studio = Venue(tenant_id=tenant.id, name="Студия", slug="old-name")
+    db_session.add_all([
+        studio,
+        Course(tenant_id=tenant.id, name="Новый курс"),
+        Course(tenant_id=tenant.id, name="Архив", is_active=False),
+        Course(tenant_id=other.id, name="Чужой курс"),
+        Venue(tenant_id=other.id, name="Чужой зал", slug="other"),
+    ])
+    await db_session.commit()
+    registry = await list_miniapp_student_registry(
+        db_session, max_user_id=account.max_user_id, tenant_slug=tenant.slug
+    )
+    assert {"Unity", "Новый курс", "Python Start"} <= set(registry.course_names)
+    assert not {"Архив", "Чужой курс"}.intersection(registry.course_names)
+    assert set(registry.venue_names) == {"Студия", "Союзный 45"}
+    assert not registry.venue_scope_restricted
+    updated = await update_miniapp_student(
+        db_session,
+        student_id=student.id,
+        payload=MiniAppStudentUpdate(
+            max_user_id=account.max_user_id,
+            first_name=student.first_name,
+            last_name=student.last_name,
+            lms_student_id=student.lms_student_id,
+            course_name="Новый курс",
+            venue_name=studio.name,
+            status=student.status,
+        ),
+        default_tenant_slug=tenant.slug,
+    )
+    row = updated.students[0]
+    assert (row.crm_deal_id, row.crm_uuid) == ("1357", "uuid-1")
+    assert row.parent_contact_ids == ["681"]
+    assert (row.course_name, row.venue_name) == ("Новый курс", "Студия")
+    assert student.venue_id == studio.id
+    assert not {"crm_deal_id", "crm_uuid"}.intersection(row.history[-1].changed_fields)
 
 
 async def test_admin_student_profile_rejects_duplicate_lms_id(db_session) -> None:
